@@ -20,7 +20,7 @@ your global Codex installation, or sign into the ChatGPT website by extracting b
 
 1. Install the plugin in Settings → Plugins → Add Plugin, enable it, and approve its script.
 2. Configure the Codex executable if `codex` is not on Winc's PATH.
-3. Open a local project and click **ChatGPT** in the toolbar. The conversation opens beside your file.
+3. Open a local project and click the **ChatGPT sparkle icon** in the bottom status bar. Click it again to hide the dock. **Open ChatGPT Coding Assistant** is also in the command palette.
 4. Choose **Sign in in browser** or **Sign in with device code** and complete the official flow.
 5. Type in the composer and press **Enter** to send or **Shift+Enter** for a newline. Use **Add selection to ChatGPT** in the source editor’s context menu to attach code before sending.
 
@@ -36,7 +36,13 @@ signed-in account. Open **Account** to inspect models, usage and sign-in status.
 
 ## Configure a session
 
-**Model** and **Reasoning** below the composer open the catalog-derived choices for the signed-in account and its selected model. **Options** also provides service tier, reasoning summaries and approval policy. Session selections apply to subsequent work. Set defaults in the plugin's Winc settings to use them in new sessions. Ask and Plan run read-only. Edit works on an isolated snapshot.
+The model and reasoning controls in the composer open menus over the conversation. Choices come from the signed-in account and selected model. The gear opens service tier, reasoning summary, and approval options. Session choices apply to subsequent work. Set defaults in the plugin's Winc settings.
+
+The approval control above the composer also opens these choices, as does `/permissions`.
+
+- **Ask for approval** prompts when Codex requests an exception to its sandbox.
+- **Sandboxed · no prompts** runs allowed commands without prompts and denies requests to go beyond the sandbox.
+- **Full access (YOLO)** removes sandbox restrictions and approval prompts from Edit commands after confirmation for the current window. Those commands start in the edit snapshot and can access or change files outside it. Ask, Plan, and Review keep their read-only sandbox.
 
 Type `/` for the command menu. Start typing to filter, use the arrow keys to highlight a command, and press **Tab** to complete its name. Press **Enter** to run an exact command. Arguments such as `/reasoning high` may be entered directly.
 
@@ -57,7 +63,7 @@ When edits are pending, **Enter** in an empty composer or `/diff` opens review. 
 - **Edit** copies a bounded set of Git-listed text files to a private snapshot for the requested changes.
   Invoked from an editor, it overlays the active document's unsaved content. Other unsaved files
   block the operation rather than being overwritten or silently ignored.
-- Original project files remain unchanged while Codex edits the snapshot. On completion, choose **Review**, inspect the diff for every proposed file, then choose **Apply** and confirm.
+- On completion, choose **Review**, inspect the diff for every proposed file, then choose **Apply** and confirm.
 - Winc validates the workspace, paths, current contents and open-window ownership before applying
   a group of text changes. Changed destinations are rejected. Applied buffers remain unsaved so
   ordinary save/conflict/undo behavior is preserved.

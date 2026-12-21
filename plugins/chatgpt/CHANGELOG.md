@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- Toggle ChatGPT from the sparkle icon in Winc’s bottom status bar.
+- Open compact model, reasoning and session menus over the conversation.
+- Choose Ask for approval, sandboxed without prompts, or session-only Full access for Edit.
+
 ## 0.3.0
 
 - Move ChatGPT into a right dock outside the editor tab and split layout.

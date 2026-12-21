@@ -105,7 +105,7 @@ class Codex:
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.reader.start()
         try:
-            self.call("initialize", {"clientInfo": {"name": "winc_chatgpt", "title": "Winc ChatGPT", "version": "0.3.0"}}, timeout=25)
+            self.call("initialize", {"clientInfo": {"name": "winc_chatgpt", "title": "Winc ChatGPT", "version": "0.4.0"}}, timeout=25)
             self.send({"method": "initialized", "params": {}})
         except Exception:
             self.close()
@@ -291,7 +291,7 @@ SLASH_COMMANDS = (
     ("fast", "Toggle Fast when the model offers it"),
     ("tier", "Choose an available service tier"),
     ("summary", "Set reasoning summary detail"),
-    ("permissions", "Choose whether to ask for approvals"),
+    ("permissions", "Choose sandbox and approval behavior"),
     ("config", "Open session options"),
     ("status", "Show model, reasoning, workspace and tokens"),
     ("usage", "View ChatGPT usage limits"),
@@ -306,7 +306,13 @@ SLASH_COMMANDS = (
 )
 
 SUMMARY_OPTIONS = {"auto": "Automatic", "concise": "Concise", "detailed": "Detailed", "none": "Off"}
-APPROVAL_OPTIONS = {"on-request": "Ask on request", "never": "Deny escalation requests"}
+APPROVAL_OPTIONS = {"on-request": "Ask for approval", "never": "Sandboxed · no prompts"}
+PERMISSIONS = {
+    "on-request": ("Ask for approval", "Ask before allowing a command outside the sandbox."),
+    "never": ("Sandboxed · no prompts", "Run inside the sandbox and deny requests to go beyond it."),
+    "full-access": ("Full access (YOLO)", "Edit commands run outside the sandbox without asking."),
+}
+PERMISSION_LABELS = {"on-request": "Ask approval", "never": "Sandboxed", "full-access": "Full access"}
 
 
 class Assistant:
@@ -417,14 +423,18 @@ class Assistant:
                 elif self.snapshot and not self.busy:
                     content += "\n" + self.link("Discard snapshot", "discard") + "\n"
             model = self.current_model()
+            conversation = not self.show_account and not self.options_panel and self.history_records is None
+            empty = conversation and not (self.busy or self.messages or self.pending or self.snapshot or self.login)
             self.emit({"type": "view", "markdown": content.encode()[:MAX_TRANSCRIPT].decode("utf-8", errors="ignore"),
                        "assistant": {"signedIn": self.is_chatgpt(), "busy": self.busy, "status": self.status,
-                                     "model": (model or {}).get("displayName") or self.model or self.effective.get("model") or "Model: Auto",
-                                     "effort": (self.effort or (model or {}).get("defaultReasoningEffort")
-                                                or self.effective.get("reasoningEffort") or "Reasoning").capitalize(),
+                                     "model": (model or {}).get("displayName") or self.model or self.effective.get("model") or "Model",
+                                     "effort": self.effort_label(self.effort or (model or {}).get("defaultReasoningEffort")
+                                                                 or self.effective.get("reasoningEffort") or "Reasoning"),
+                                     "choices": self.native_choices() if self.is_chatgpt() else {},
+                                     "permission": PERMISSION_LABELS[self.approvals] if self.is_chatgpt() else "",
+                                     "empty": self.is_chatgpt() and empty,
                                      "commands": [{"name": name, "description": description} for name, description in SLASH_COMMANDS],
-                                     "follow": self.is_chatgpt() and not self.show_account and not self.options_panel
-                                               and self.history_records is None}})
+                                     "follow": self.is_chatgpt() and conversation}})
 
     def load_models(self):
         models = []
@@ -455,6 +465,37 @@ class Assistant:
         model = self.current_model() or {}
         return {tier["id"]: tier.get("name", tier["id"]) for tier in model.get("serviceTiers", []) if tier.get("id")}
 
+    @staticmethod
+    def effort_label(effort):
+        return "Extra high" if effort == "xhigh" else effort.capitalize()
+
+    def native_choices(self):
+        def row(title, action, selected, detail=""):
+            return {"title": title, "action": action, "selected": selected, "detail": detail}
+
+        default_model = next((item for item in self.models if item.get("isDefault")), {})
+        models = [row("Account default", "select-model:auto", not self.model,
+                      default_model.get("displayName") or "")]
+        for entry in self.models:
+            model = entry.get("model") or entry["id"]
+            key = hashlib.sha256(entry["id"].encode()).hexdigest()
+            models.append(row(entry.get("displayName") or model, "select-model:" + key,
+                              self.model in (model, entry["id"]), entry.get("description") or ""))
+        default_effort = (self.current_model() or {}).get("defaultReasoningEffort", "")
+        efforts = [row("Model default", "efforts:auto", not self.effort, self.effort_label(default_effort))]
+        efforts += [row(self.effort_label(key), "efforts:" + key, self.effort == key, detail or "")
+                    for key, detail in self.effort_choices().items()]
+        return {
+            "models": models if self.models else [],
+            "efforts": efforts if self.models else [],
+            "tiers": [row(title, "tiers:" + key, (self.tier or "auto") == key)
+                      for key, title in {"auto": "Model default", **self.tier_choices()}.items()],
+            "summaries": [row(title, "summaries:" + key, self.summary == key)
+                          for key, title in SUMMARY_OPTIONS.items()],
+            "approvals": [row(title, "approvals:" + key, self.approvals == key, detail)
+                          for key, (title, detail) in PERMISSIONS.items()],
+        }
+
     def render_options(self):
         panel = self.options_panel
         model = self.current_model() or {}
@@ -465,7 +506,7 @@ class Assistant:
                 ("Reasoning effort", self.effort or model.get("defaultReasoningEffort") or "Model default", "efforts"),
                 ("Service tier", self.tier or "Model default", "tiers"),
                 ("Reasoning summary", SUMMARY_OPTIONS[self.summary], "summaries"),
-                ("Approvals", APPROVAL_OPTIONS[self.approvals], "approvals"),
+                ("Approvals", PERMISSIONS[self.approvals][0], "approvals"),
             ]:
                 content += f"- **{label}** · {self.link(choice, action)}\n"
             content += "\nAsk and Plan use read-only access. Edit uses an isolated snapshot.\n"
@@ -483,11 +524,11 @@ class Assistant:
                 "efforts": ({"auto": "", **self.effort_choices()}, self.effort or "auto", "Reasoning effort"),
                 "tiers": ({"auto": "Model default", **self.tier_choices()}, self.tier or "auto", "Service tier"),
                 "summaries": (SUMMARY_OPTIONS, self.summary, "Reasoning summary"),
-                "approvals": (APPROVAL_OPTIONS, self.approvals, "Approvals"),
+                "approvals": ({key: title for key, (title, _) in PERMISSIONS.items()}, self.approvals, "Approvals"),
             }[panel]
             rows = []
             for key, label in choices.items():
-                text = (key.capitalize() if panel == "efforts" and key != "auto" else label or "Model default")
+                text = (self.effort_label(key) if panel == "efforts" and key != "auto" else label or "Model default")
                 description = " — " + literal(label) if panel == "efforts" and label else ""
                 rows.append("- " + self.link(text, panel + ":" + key) + (" · selected" if key == current else "") + description)
             content = f"## {title}\n\n" + "\n".join(rows) + "\n"
@@ -502,7 +543,7 @@ class Assistant:
                        + f"- Model · {literal(model.get('displayName') or self.model or self.effective.get('model') or 'Automatic')}\n"
                        + f"- Reasoning · {literal(self.effort or model.get('defaultReasoningEffort') or 'Model default')}\n"
                        + f"- Service tier · {literal(self.tier or 'Model default')}\n"
-                       + f"- Approvals · {APPROVAL_OPTIONS[self.approvals]}\n"
+                       + f"- Approvals · {PERMISSIONS[self.approvals][0]}\n"
                        + f"- Mode · {literal(self.thread_mode or 'ask')}\n"
                        + f"- Context · {context}\n"
                        + f"- Project · {literal(self.context.get('root') or 'No project')}\n")
@@ -535,6 +576,8 @@ class Assistant:
             if self.tier not in self.tier_choices():
                 self.tier = ""
         else:
+            if panel == "approvals" and argument in {"full-access", "yolo"}:
+                raise IntegrationError("Select Full access in the Approvals menu to confirm it.")
             field, values = {
                 "efforts": ("effort", {"auto": "", **self.effort_choices()}),
                 "tiers": ("tier", {"auto": "", **self.tier_choices()}),
@@ -545,7 +588,7 @@ class Assistant:
                 raise IntegrationError("That value is not available for this session. Open the picker to see your choices.")
             setattr(self, field, "" if argument == "auto" and field in {"effort", "tier"} else argument)
         self.status = "Session options updated."
-        self.show_options("options" if panel in {"summaries", "approvals"} else panel)
+        self.render()
 
     def ensure_runtime(self, fields):
         requested = fields.get("CODEX_EXECUTABLE", self.binary or "codex") or "codex"
@@ -638,7 +681,7 @@ class Assistant:
             self.render()
 
     def dispatch(self, action, fields, attachment):
-        if action == "open":
+        if action in {"open", "toggle"}:
             self.options_panel = None
             self.history_records = None
             self.show_account = False
@@ -704,7 +747,8 @@ class Assistant:
             record = next((record for record in self.history() if hashlib.sha256(record["id"].encode()).hexdigest() == key), None)
             if not record:
                 raise IntegrationError("This conversation is not in the current account and project.")
-            parameters = {"threadId": record["id"], "cwd": record["cwd"], "sandbox": "read-only", "approvalPolicy": self.approvals, "approvalsReviewer": "user"}
+            parameters = {"threadId": record["id"], "cwd": record["cwd"], "sandbox": "read-only",
+                          "approvalPolicy": self.approval_policy(), "approvalsReviewer": "user"}
             result = self.runtime.call("thread/resume", parameters)
             self.remember_thread_options(result)
             self.thread_title = record.get("title", "")
@@ -832,7 +876,7 @@ class Assistant:
         model = self.current_model() or {}
         effort = self.effort or model.get("defaultReasoningEffort", "")
         tier = self.tier or model.get("defaultServiceTier")
-        result = {"approvalPolicy": self.approvals, "summary": self.summary}
+        result = {"approvalPolicy": self.approval_policy(), "summary": self.summary}
         if tier:
             result["serviceTier"] = tier
         else:
@@ -844,10 +888,16 @@ class Assistant:
             result["effort"] = effort
         return result
 
+    def approval_policy(self):
+        return "never" if self.approvals == "full-access" else self.approvals
+
     def thread_config(self, mode, directory):
         options = self.coding_options()
-        parameters = {"cwd": str(directory), "sandbox": "workspace-write" if mode == "edit" else "read-only",
-                      "approvalPolicy": self.approvals, "approvalsReviewer": "user",
+        sandbox = "read-only"
+        if mode == "edit":
+            sandbox = "danger-full-access" if self.approvals == "full-access" else "workspace-write"
+        parameters = {"cwd": str(directory), "sandbox": sandbox,
+                      "approvalPolicy": options["approvalPolicy"], "approvalsReviewer": "user",
                       "config": {"model_reasoning_summary": self.summary}}
         if "serviceTier" in options:
             parameters["serviceTier"] = options["serviceTier"]
@@ -925,7 +975,8 @@ class Assistant:
             self.snapshot = Snapshot(root, self.directory, self.context, attachment)
             directory = self.snapshot.directory
             self.thread_id = None
-            self.status = f"Editing an isolated snapshot; {len(self.snapshot.skipped)} excluded files. Original files remain unchanged."
+            self.status = ("Editing snapshot · full access" if self.approvals == "full-access"
+                           else f"Editing snapshot · {len(self.snapshot.skipped)} files excluded")
         else:
             self.status = "Working in read-only mode."
         thread_mode = "ask" if mode == "plan" else mode
@@ -1061,7 +1112,7 @@ class Assistant:
             return
         nonce = hashlib.sha256((str(message["id"]) + str(time.monotonic_ns())).encode()).hexdigest()[:32]
         with self.lock:
-            if len(self.pending) >= 16 or not self.busy or self.approvals == "never":
+            if len(self.pending) >= 16 or not self.busy or self.approval_policy() == "never":
                 self.runtime.reply(message["id"], {"decision": "decline"})
                 return
             self.pending[nonce] = {"id": message["id"], "preview": message.get("params", {})}
@@ -1070,6 +1121,14 @@ class Assistant:
     def decision(self, action):
         approved = action.startswith("confirmed:")
         nonce = action.partition(":")[2]
+        if nonce == "full-access" and approved:
+            with self.action_lock:
+                if self.busy or not self.is_chatgpt():
+                    raise IntegrationError("Finish the active turn and sign in before enabling full access.")
+                self.approvals = "full-access"
+                self.status = "Full access enabled for Edit in this window."
+                self.render()
+            return
         if nonce == "logout" and approved:
             if self.busy:
                 raise IntegrationError("Stop the active turn before signing out.")

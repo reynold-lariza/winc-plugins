@@ -6,7 +6,7 @@
   "id": "reynold.chatgpt",
   "name": "%plugin.name%",
   "description": "%plugin.description%",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "winc": ">=0.3.978",
   "permissions": [
     {
@@ -82,8 +82,8 @@
           "never"
         ],
         "optionLabels": [
-          "Ask on request",
-          "Deny escalation requests"
+          "Ask for approval",
+          "Sandboxed · no prompts"
         ]
       }
     ],
@@ -115,6 +115,34 @@
         },
         "env": {
           "PLUGIN_ACTION": "open",
+          "CODEX_EXECUTABLE": "${setting:codex}",
+          "CODEX_MODEL": "${setting:model}",
+          "INTEGRATION_VIEW": "assistant",
+          "CODEX_EFFORT": "${setting:effort}",
+          "CODEX_TIER": "${setting:tier}",
+          "CODEX_SUMMARY": "${setting:summary}",
+          "CODEX_APPROVALS": "${setting:approvals}"
+        }
+      },
+      {
+        "id": "toggle",
+        "title": "Show or hide ChatGPT",
+        "command": {
+          "default": "python3",
+          "windows": "python"
+        },
+        "args": [
+          "${plugin:dir}/chatgpt.py",
+          "--service"
+        ],
+        "shell": false,
+        "in": "background",
+        "output": "integration",
+        "when": {
+          "remote": false
+        },
+        "env": {
+          "PLUGIN_ACTION": "toggle",
           "CODEX_EXECUTABLE": "${setting:codex}",
           "CODEX_MODEL": "${setting:model}",
           "INTEGRATION_VIEW": "assistant",
@@ -300,9 +328,10 @@
     ],
     "buttons": [
       {
-        "command": "open",
-        "where": "tabBar",
-        "title": "ChatGPT"
+        "command": "toggle",
+        "where": "statusBar",
+        "title": "ChatGPT · Show or hide",
+        "icon": "winc:generate"
       }
     ],
     "menus": [

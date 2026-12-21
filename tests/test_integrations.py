@@ -226,8 +226,13 @@ class ChatGPTTests(unittest.TestCase):
         self.service.action(self.message("slash", PLUGIN_PROMPT=prompt))
 
     def test_slash_options_use_the_runtime_catalog_and_override_the_next_turn(self):
+        self.service.messages = [("You", "Existing question"), ("Assistant", "Existing answer")]
         self.slash("/model catalog-advanced")
-        self.assertIn("Advanced fixture", self.events[-1]["markdown"])
+        view = self.events[-1]
+        self.assertIn("Existing answer", view["markdown"])
+        self.assertEqual(view["assistant"]["model"], "Advanced fixture")
+        self.assertEqual([entry["title"] for entry in view["assistant"]["choices"]["models"] if entry["selected"]],
+                         ["Advanced fixture"])
         self.slash("/reasoning ultra")
         self.assertIn("not available", self.service.status)
         self.slash("/reasoning high")
@@ -241,6 +246,25 @@ class ChatGPTTests(unittest.TestCase):
         self.assertEqual((turn["model"], turn["effort"], turn["serviceTier"], turn["summary"], turn["approvalPolicy"]),
                          ("runtime-advanced", "high", "priority", "concise", "never"))
         self.assertIn("Return a practical implementation plan", turn["input"][0]["text"])
+
+    def test_full_access_requires_confirmation_and_only_changes_edit_sandbox(self):
+        work = Path(self.temporary.name)
+        self.slash("/permissions never")
+        params = self.service.thread_config("edit", work)
+        self.assertEqual((params["sandbox"], params["approvalPolicy"]), ("workspace-write", "never"))
+        self.slash("/permissions yolo")
+        self.assertEqual(self.service.approvals, "never")
+        self.assertIn("confirm", self.service.status)
+        self.service.action({"method": "integration/action", "protocol": 1, "action": "confirmed:full-access"})
+        params = self.service.thread_config("edit", work)
+        self.assertEqual((params["sandbox"], params["approvalPolicy"]), ("danger-full-access", "never"))
+        for mode in ("ask", "plan", "explain"):
+            params = self.service.thread_config(mode, work)
+            self.assertEqual((params["sandbox"], params["approvalPolicy"]), ("read-only", "never"))
+        self.assertEqual(self.events[-1]["assistant"]["permission"], "Full access")
+        self.slash("/permissions on-request")
+        params = self.service.thread_config("edit", work)
+        self.assertEqual((params["sandbox"], params["approvalPolicy"]), ("workspace-write", "on-request"))
 
     def test_status_and_unknown_slash_commands_are_local(self):
         self.slash("/status")
