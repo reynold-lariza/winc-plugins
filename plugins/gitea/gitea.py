@@ -1,4 +1,4 @@
-"""Gitea integration companion using the Winc native JSONL protocol."""
+"""Gitea integration companion using stock Winc v1 commands."""
 
 from __future__ import annotations
 
@@ -6,10 +6,8 @@ import argparse
 import json
 import os
 import re
-import secrets
 import sys
-import threading
-import time
+import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -73,7 +71,7 @@ class Client:
         url = self.base + "/api/v1" + path
         if query:
             url += "?" + urllib.parse.urlencode(query, doseq=True)
-        headers = {"Accept": "application/json", "User-Agent": "Winc-Gitea/0.1.0"}
+        headers = {"Accept": "application/json", "User-Agent": "Winc-Gitea/0.2.0"}
         if self.token:
             headers["Authorization"] = "token " + self.token
         data = None
@@ -135,7 +133,6 @@ class Catalog:
             for method, operation in methods.items():
                 if isinstance(operation, dict) and operation.get("operationId"):
                     self.operations[operation["operationId"]] = {**operation, "method": method.upper(), "path": route}
-
     def prepare(self, identifier, parameters, body):
         operation = self.operations.get(identifier)
         if operation is None:
@@ -208,246 +205,286 @@ class Catalog:
                 self.validate(item, schema.get("items", {}), depth + 1)
 
 
-class Gitea:
-    plugin = "reynold.gitea"
 
-    def __init__(self, catalog, emit=None, client_factory=Client):
+class Gitea:
+    def __init__(self, catalog, client_factory=Client):
         self.catalog = Catalog(catalog)
-        self.emit = emit or self.write
         self.client_factory = client_factory
-        self.client = None
-        self.identity = None
-        self.repository = ""
-        self.pending = {}
-        self.lock = threading.Lock()
 
     @staticmethod
-    def write(message):
-        data = json.dumps(message, ensure_ascii=False)
-        if len(data.encode()) > MAX_MESSAGE:
-            data = json.dumps({"type": "view", "markdown": "Response too large. Narrow the query."})
-        print(data, flush=True)
+    def repository_name(value):
+        value = value.strip()
+        if not re.fullmatch(r"[^/\\\s?#]+/[^/\\\s?#]+", value) or any(part in {".", ".."} for part in value.split("/")):
+            raise IntegrationError("Enter an owner/repository name or configure a matching Git origin.")
+        return value
 
-    def link(self, label, action):
-        return f"[{literal(label)}](winc-integration:{self.plugin}/{action})"
+    def detect_repository(self):
+        try:
+            response = subprocess.run(["git", "config", "--get", "remote.origin.url"], capture_output=True, text=True, timeout=5)
+            value = response.stdout.strip()
+            if response.returncode:
+                return ""
+            instance = urllib.parse.urlsplit(self.client.base)
+            parsed = urllib.parse.urlsplit(value)
+            if parsed.scheme in {"https", "ssh"} and parsed.hostname == instance.hostname:
+                route = parsed.path.strip("/")
+                prefix = instance.path.strip("/")
+                if parsed.scheme == "https" and (parsed.port or 443) != (instance.port or 443):
+                    return ""
+                if parsed.scheme == "https" and prefix:
+                    if not route.startswith(prefix + "/"):
+                        return ""
+                    route = route[len(prefix) + 1:]
+            elif not parsed.scheme and ":" in value:
+                host, route = value.split(":", 1)
+                if host.rsplit("@", 1)[-1] != instance.hostname:
+                    return ""
+            else:
+                return ""
+            return self.repository_name(route.removesuffix(".git"))
+        except (OSError, subprocess.SubprocessError, ValueError, IntegrationError):
+            return ""
 
-    def view(self, title, content):
-        navigation = " · ".join(self.link(label, action) for label, action in [
-            ("Home", "home"), ("Repositories", "repositories"), ("Notifications", "notifications"),
-            ("Organizations", "organizations"), ("Packages", "packages"),
-            ("API operations", "operations"), ("Run operation", "command:api"),
-        ])
-        self.emit({"type": "view", "markdown": f"# Gitea — {literal(title)}\n\n{navigation}\n\n{content}"})
+    def report(self, title, content):
+        output = "# Gitea — " + literal(title) + "\n\nInstance: " + literal(self.client.base) + "\n\n" + content
+        if self.client.token:
+            output = output.replace(self.client.token, "[redacted]")
+        if len(output.encode()) > MAX_MESSAGE:
+            raise IntegrationError("The result is too large. Narrow the query or use the browser.")
+        return output
 
-    def configure(self, fields):
-        if not fields:
-            return
-        base = fields.get("GITEA_INSTANCE", "https://git.lariza.org")
-        token = fields.get("GITEA_TOKEN", "")
-        identity = (base, token)
-        if identity != self.identity:
-            self.client = self.client_factory(base, token)
-            self.identity = identity
-            self.pending.clear()
-            self.repository = ""
+    def repo_path(self):
+        if not self.repository:
+            raise IntegrationError("Enter an owner/repository name in the command dialog.")
+        return "/repos/" + "/".join(urllib.parse.quote(part, safe="") for part in self.repository.split("/"))
 
-    def action(self, message):
-        with self.lock:
+    @staticmethod
+    def label(resource):
+        return {"issues": "Issues", "pulls": "Pull requests", "actions": "Workflow runs"}[resource]
+
+    def browser_link(self, label, path):
+        return "[" + literal(label) + "](<" + self.client.base + "/" + path + ">)"
+
+    def item_link(self, item, resource):
+        index = item.get("number") if resource != "actions" else item.get("index", item.get("run_number", item.get("id")))
+        title = item.get("title") or item.get("display_title") or item.get("name") or self.label(resource)
+        state = item.get("conclusion") or item.get("state") or item.get("status") or ""
+        suffix = {"issues": "issues", "pulls": "pulls", "actions": "actions/runs"}[resource]
+        label = ("#" + str(index) + "  " if index is not None else "") + str(title)
+        if str(index).isdigit() and self.repository:
+            label = self.browser_link(label, urllib.parse.quote(self.repository, safe="/") + "/" + suffix + "/" + str(index))
+        else:
+            label = literal(label)
+        return label + (" · " + literal(state.replace("_", " ").capitalize()) if state else "")
+
+    def item_list(self, rows, resource):
+        if not isinstance(rows, list):
+            raise IntegrationError("Unexpected response for " + self.label(resource).lower() + ".")
+        if not rows:
+            return "No " + self.label(resource).lower() + " found.\n"
+        return "\n".join("- " + self.item_link(item, resource) for item in rows[:50])
+
+    def resource_list(self, rows, resource):
+        if isinstance(rows, dict):
+            rows = next((items for items in rows.values() if isinstance(items, list)), [])
+        if not isinstance(rows, list) or not rows:
+            return "No " + resource + " found.\n"
+        lines = []
+        for row in rows[:50]:
+            if isinstance(row, dict):
+                label = row.get("title") or row.get("name") or row.get("full_name") or row.get("login") or row.get("tag_name") or row.get("id")
+                status = row.get("state") or row.get("status") or row.get("description")
+                if label:
+                    lines.append("- " + literal(label) + (" · " + literal(status) if status else ""))
+        return "\n".join(lines) or "Open this resource in Gitea for its full details.\n"
+
+    def activity(self):
+        path = self.repo_path()
+        repo = self.client.request("GET", path)
+        result = self.browser_link("Open repository in Gitea", urllib.parse.quote(self.repository, safe="/"))
+        if repo.get("default_branch"):
+            result += " · " + literal(repo["default_branch"])
+        if repo.get("description"):
+            result += "\n\n" + literal(repo["description"])
+        for kind, endpoint in (("pulls", "pulls"), ("issues", "issues"), ("actions", "actions/runs")):
+            result += "\n\n## " + self.label(kind) + "\n\n"
             try:
-                if message.get("protocol") != 1 or message.get("method") != "integration/action":
-                    raise IntegrationError("Unsupported integration protocol.")
-                fields = message.get("fields", {})
-                self.configure(fields)
-                if self.client is None:
-                    raise IntegrationError("Configure the instance and access token in Winc plugin settings.")
-                action = message.get("action") or fields.get("PLUGIN_ACTION", "home")
-                self.dispatch(action, fields)
-            except (IntegrationError, ValueError, TypeError, KeyError) as error:
-                description = str(error)
-                if self.client and self.client.token:
-                    description = description.replace(self.client.token, "[redacted]")
-                self.view("Unable to complete action", literal(description))
+                rows = self.client.request("GET", path + "/" + endpoint, query={"limit": 6, "page": 1})
+                if kind == "actions" and isinstance(rows, dict):
+                    rows = rows.get("workflow_runs", rows.get("data", []))
+                if kind == "issues" and isinstance(rows, list):
+                    rows = [row for row in rows if not row.get("pull_request")]
+                result += self.item_list(rows[:6] if isinstance(rows, list) else rows, kind)
+            except IntegrationError as error:
+                result += literal(error)
+        return self.report(self.repository, result)
 
-    def dispatch(self, action, fields):
-        if action == "home":
-            self.view("Workspace", "Use Repositories to select a project, or open a typed operation.\n\n"
-                + self.link("Test connection", "connection") + " · " + self.link("Select repository", "command:repository")
-                + f"\n\nInstance: {literal(self.client.base)}\n\n"
-                + f"[Create or manage a token]({self.client.base}/user/settings/applications)\n\n"
-                + "The access token stays in Winc's OS credential store. Git uses your normal Git credentials. "
-                + "Mutating API operations require a separate preview and confirmation.")
-        elif action == "connection":
+    def prepare(self, identifier, parameters, body):
+        operation, route, query = self.catalog.prepare(identifier, parameters, body)
+        if operation["method"] == "GET":
+            return self.report(identifier, block(redacted(self.client.request("GET", route, query=query))))
+        result = self.client.request(operation["method"], route, query=query, body=body)
+        if identifier in {"repoCreatePullRequest", "issueCreateIssue"} and isinstance(result, dict) and result.get("number"):
+            kind = "pulls" if identifier == "repoCreatePullRequest" else "issues"
+            row = self.item_link(result, kind)
+            return self.report("Saved to " + self.repository, row)
+        return self.report("Action completed", "Gitea accepted the request.\n")
+
+    def run(self, fields):
+        self.client = self.client_factory(fields.get("GITEA_INSTANCE", "https://git.lariza.org"), fields.get("GITEA_TOKEN", ""))
+        name = fields.get("PLUGIN_REPOSITORY", "").strip() or fields.get("GITEA_REPOSITORY", "").strip()
+        self.repository = self.repository_name(name) if name else self.detect_repository()
+        action = fields.get("PLUGIN_ACTION", "home")
+        if action == "browse":
+            resource = fields.get("PLUGIN_RESOURCE", "activity")
+            if resource in {"repositories", "organizations", "notifications", "packages"}:
+                action = resource
+            elif resource == "activity":
+                if self.repository:
+                    return self.activity()
+                action = "repositories"
+        if action == "connection":
             version = self.client.request("GET", "/version")
+            version_label = "Server version: " + literal(version.get("version", ""))
+            if not self.client.token:
+                return self.report("Gitea is reachable", version_label + "\n\n"
+                    + "Enter a personal access token in **Settings → Plugins → Gitea Workspace** to check your account.\n\n"
+                    + self.browser_link("Manage access tokens in Gitea", "user/settings/applications"))
             user = self.client.request("GET", "/user")
-            token = self.client.request("GET", "/token")
-            self.view("Connection", block({"instance": self.client.base, "version": version, "account": {key: user.get(key) for key in ("login", "is_admin")}, "scopes": token.get("scopes", [])}))
-        elif action == "repositories":
+            try:
+                token = self.client.request("GET", "/token")
+                scopes = ", ".join(token.get("scopes", [])) or "Not reported"
+            except IntegrationError:
+                scopes = "Unavailable on this instance or with this token"
+            return self.report("Connected as " + user.get("login", "Gitea user"),
+                               version_label + "\n\nToken scopes: " + literal(scopes))
+        if action == "repositories":
             repos = self.client.pages("/user/repos")
             if not isinstance(repos, list):
                 raise IntegrationError("Unexpected repository response.")
-            rows = [self.link(repo.get("full_name", repo.get("name", "Repository")), "repository/" + urllib.parse.quote(repo.get("full_name", ""), safe="")) for repo in repos]
-            self.view("Repositories", "\n\n".join(rows) or "No repositories are accessible to this account.")
-        elif action.startswith("repository/") or action == "repository":
-            name = urllib.parse.unquote(action.partition("/")[2]) if "/" in action else fields.get("PLUGIN_REPOSITORY", "")
-            if not re.fullmatch(r"[^/\s?#]+/[^/\s?#]+", name):
-                raise IntegrationError("Use an owner/repository name.")
-            self.repository = name
-            self.pending.clear()
-            self.repository_view()
-        elif re.fullmatch(r"(?:issue|pull|run)/[0-9]+", action):
-            self.detail(*action.split("/"))
-        elif action.startswith("operation/"):
-            identifier = action.partition("/")[2]
+            rows = []
+            for repo in repos:
+                full = self.repository_name(repo.get("full_name", ""))
+                rows.append("- [" + literal(full) + "](<" + self.client.base + "/" + urllib.parse.quote(full, safe="/") + ">) — " + literal(repo.get("description") or ""))
+            return self.report("Repositories", "\n".join(rows) or "No repositories are accessible to this token.")
+        if action in {"organizations", "notifications", "packages"}:
+            path = {"organizations": "/user/orgs", "notifications": "/notifications"}.get(action)
+            if action == "packages":
+                user = self.client.request("GET", "/user")
+                path = "/packages/" + urllib.parse.quote(user["login"], safe="")
+            return self.report(action.title(), self.resource_list(self.client.pages(path), action))
+        if action == "repository":
+            repo = self.client.request("GET", self.repo_path())
+            return self.report(self.repository, block(redacted(repo)))
+        if action == "browse":
+            resource = fields.get("PLUGIN_RESOURCE", "issues")
+            suffixes = {"issues": "issues", "pulls": "pulls", "actions": "actions/runs", "projects": "projects",
+                        "releases": "releases", "wiki": "wiki/pages", "branches": "branches", "tags": "tags",
+                        "hooks": "hooks", "collaborators": "collaborators", "variables": "actions/variables", "secrets": "actions/secrets",
+                        "labels": "labels", "milestones": "milestones"}
+            if resource not in suffixes:
+                raise IntegrationError("Choose a supported repository resource.")
+            rows = self.client.pages(self.repo_path() + "/" + suffixes[resource])
+            if resource in {"issues", "pulls", "actions"}:
+                return self.report(self.repository + " · " + self.label(resource), self.item_list(rows, resource))
+            return self.report(self.repository + " · " + resource.title(), self.resource_list(rows, resource))
+        if action == "detail":
+            kind = fields.get("PLUGIN_KIND", "issue")
+            number = int(fields.get("PLUGIN_NUMBER", "0"))
+            if number < 1 or kind not in {"issue", "pull", "run"}:
+                raise IntegrationError("Choose a valid kind and a positive number.")
+            base = self.repo_path()
+            route = base + {"issue": "/issues/", "pull": "/pulls/", "run": "/actions/runs/"}[kind] + str(number)
+            item = self.client.request("GET", route)
+            content = self.item_link(item, {"issue": "issues", "pull": "pulls", "run": "actions"}[kind])
+            if item.get("body"):
+                content += "\n\n" + literal(item["body"]) + "\n"
+            if kind in {"issue", "pull"}:
+                content += "\n## Comments\n" + block(redacted(self.client.pages(base + "/issues/" + str(number) + "/comments")))
+            if kind == "pull":
+                for part in ("files", "reviews"):
+                    content += "\n## " + part.title() + "\n" + block(redacted(self.client.pages(route + "/" + part)))
+            if kind == "run":
+                content += "\n## Jobs\n" + block(redacted(self.client.pages(route + "/jobs")))
+            return self.report(self.repository + " / " + kind + " #" + str(number), content)
+        if action == "operations":
+            rows = ["| Operation ID | Method | Path |", "| --- | --- | --- |"]
+            for identifier, operation in sorted(self.catalog.operations.items()):
+                rows.append("| " + literal(identifier) + " | " + operation["method"] + " | " + literal(operation["path"]) + " |")
+            return self.report("API catalog", "\n".join(rows) + "\n\nUse **Inspect Gitea API operation schema** to view request fields.")
+        if action == "schema":
+            identifier = fields.get("PLUGIN_OPERATION", "").strip()
             operation = self.catalog.operations.get(identifier)
             if not operation:
-                raise IntegrationError("Unknown API operation.")
+                raise IntegrationError("Unknown operation ID. Use List Gitea API operations.")
             body = next((item.get("schema") for item in operation.get("parameters", []) if item.get("in") == "body"), None)
             definition = self.catalog.schema.get("definitions", {}).get((body or {}).get("$ref", "").removeprefix("#/definitions/"), body)
-            self.view(identifier, literal(operation.get("summary", "")) + block({"method": operation["method"], "path": operation["path"], "parameters": operation.get("parameters", []), "bodySchema": definition}) + "\n" + self.link("Run operation", "command:api"))
-        elif action in {"issues", "pulls", "actions", "projects", "releases", "wiki", "branches", "tags", "hooks", "collaborators", "variables", "secrets"}:
-            self.repository_list(action)
-        elif action == "notifications":
-            self.view("Notifications", block(redacted(self.client.pages("/notifications"))))
-        elif action == "organizations":
-            self.view("Organizations", block(redacted(self.client.pages("/user/orgs"))))
-        elif action == "packages":
-            user = self.client.request("GET", "/user")
-            self.view("Packages", block(redacted(self.client.pages("/packages/" + urllib.parse.quote(user["login"], safe="")))))
-        elif action == "operations":
-            grouped = {}
-            for identifier, operation in self.catalog.operations.items():
-                grouped.setdefault(operation.get("tags", ["other"])[0], []).append(identifier)
-            content = f"{len(self.catalog.operations)} operations from the pinned instance schema. "
-            content += "Run operation accepts an exact ID, JSON parameters, and an optional JSON body.\n\n"
-            content += "\n\n".join("## " + literal(group) + "\n\n" + "\n\n".join(self.link(name, "operation/" + name) for name in sorted(names)) for group, names in sorted(grouped.items()))
-            self.view("API Operations", content)
-        elif action == "api":
+            return self.report(identifier, block({"method": operation["method"], "path": operation["path"], "parameters": operation.get("parameters", []), "bodySchema": definition}))
+        if action == "api":
+            body = fields.get("PLUGIN_BODY", "").strip()
             identifier = fields.get("PLUGIN_OPERATION", "").strip()
-            parameters = json.loads(fields.get("PLUGIN_PARAMETERS", "{}") or "{}")
-            raw = fields.get("PLUGIN_BODY", "").strip()
-            body = json.loads(raw) if raw else None
-            operation, route, query = self.catalog.prepare(identifier, parameters, body)
-            if operation["method"] == "GET":
-                self.view(identifier, block(redacted(self.client.request("GET", route, query=query, body=body))))
-            else:
-                self.prepare_write(identifier, operation["method"], route, query, body)
-        elif action in {"create-issue", "create-pull", "comment", "issue-state", "merge", "review"}:
-            if not self.repository:
-                raise IntegrationError("Select a repository first.")
-            owner, repo = self.repository.split("/")
+            operation = self.catalog.operations.get(identifier, {})
+            if operation.get("method") != "GET" or body:
+                raise IntegrationError("Use a dedicated Gitea command or the Gitea web interface for writes.")
+            return self.prepare(identifier, json.loads(fields.get("PLUGIN_PARAMETERS", "{}") or "{}"), None)
+        if action in {"create-issue", "create-pull", "comment", "issue-state", "merge", "review"}:
+            owner, repo = self.repository_name(self.repository).split("/")
             parameters = {"owner": owner, "repo": repo}
-            if action in {"comment", "issue-state", "merge", "review"}:
+            if not action.startswith("create-"):
                 parameters["index"] = int(fields.get("PLUGIN_NUMBER", "0"))
                 if parameters["index"] < 1:
                     raise IntegrationError("Enter a positive issue or pull request number.")
-            body = json.loads(fields.get("PLUGIN_CONTENT", "{}"))
-            if action == "merge" and isinstance(body, dict):
-                pull = self.client.request("GET", self.repository_path() + "/pulls/" + str(parameters["index"]))
+            body = {"body": fields.get("PLUGIN_DESCRIPTION", "")}
+            if action in {"create-issue", "create-pull"}:
+                title = fields.get("PLUGIN_TITLE", "").strip()
+                if not title:
+                    raise IntegrationError("Enter a title.")
+                body["title"] = title
+            if action == "create-pull":
+                body.update(head=fields["PLUGIN_HEAD"], base=fields["PLUGIN_BASE"])
+            if action == "comment" and not body["body"].strip():
+                raise IntegrationError("Enter a comment.")
+            if action == "issue-state":
+                body = {"state": fields["PLUGIN_STATE"]}
+            if action == "review":
+                body["event"] = fields["PLUGIN_REVIEW"]
+            if action == "merge":
+                body = {"do": fields["PLUGIN_MERGE"]}
+            if action == "merge":
+                pull = self.client.request("GET", self.repo_path() + "/pulls/" + str(parameters["index"]))
                 head = pull.get("head", {}).get("sha")
-                if not head:
-                    raise IntegrationError("Cannot determine the current pull request head. Refresh before merging.")
-                if body.get("head_commit_id") and body["head_commit_id"] != head:
-                    raise IntegrationError("The pull request head changed. Refresh before merging.")
+                if not head or (body.get("head_commit_id") and body["head_commit_id"] != head):
+                    raise IntegrationError("Cannot pin this merge to the current head. Refresh the pull request.")
                 body["head_commit_id"] = head
-            identifiers = {"create-issue": "issueCreateIssue", "create-pull": "repoCreatePullRequest", "comment": "issueCreateComment", "issue-state": "issueEditIssue", "merge": "repoMergePullRequest", "review": "repoCreatePullReview"}
-            identifier = identifiers[action]
-            operation, route, query = self.catalog.prepare(identifier, parameters, body)
-            self.prepare_write(identifier, operation["method"], route, query, body)
-        elif action.startswith("confirmed:"):
-            identifier_nonce = action.partition(":")[2]
-            pending = self.pending.pop(identifier_nonce, None)
-            if pending is None or pending[0] != self.identity:
-                raise IntegrationError("The action expired or the account changed. Prepare it again.")
-            _, identifier, method, route, query, body, expiry = pending
-            if time.monotonic() > expiry:
-                raise IntegrationError("The preview expired. Prepare and review the action again.")
-            result = self.client.request(method, route, query=query, body=body)
-            self.view(identifier, "Action completed.\n" + block(redacted(result)))
-        elif action.startswith("cancel:"):
-            self.pending.pop(action.partition(":")[2], None)
-            self.view("Cancelled", "The pending action was discarded.")
-        else:
-            raise IntegrationError("Unsupported action.")
-
-    def prepare_write(self, identifier, method, route, query, body):
-        nonce = secrets.token_hex(16)
-        self.pending.clear()
-        self.pending[nonce] = (self.identity, identifier, method, route, query, body, time.monotonic() + 300)
-        preview = {"operation": identifier, "instance": self.client.base, "method": method, "path": route, "parameters": query, "body": redacted(body)}
-        self.view("Confirm API action", block(preview) + "\n" + self.link("Confirm this exact action", "confirm:" + nonce) + " · " + self.link("Cancel", "cancel:" + nonce))
-
-    def repository_path(self):
-        if not self.repository:
-            raise IntegrationError("Select a repository first.")
-        return "/repos/" + "/".join(urllib.parse.quote(part, safe="") for part in self.repository.split("/"))
-
-    def detail(self, kind, number):
-        base = self.repository_path()
-        if kind == "run":
-            route = base + "/actions/runs/" + number
-            content = block(redacted(self.client.request("GET", route)))
-            content += "\n## Jobs\n" + block(redacted(self.client.pages(route + "/jobs")))
-        else:
-            route = base + ("/pulls/" if kind == "pull" else "/issues/") + number
-            item = self.client.request("GET", route)
-            content = "## " + literal(item.get("title", "")) + "\n\n" + block(item.get("body") or "")
-            content += block({key: item.get(key) for key in ("number", "state", "user", "assignees", "labels", "milestone", "mergeable", "merged") if key in item})
-            content += "\n## Comments\n" + block(self.client.pages(base + "/issues/" + number + "/comments"))
-            content += "\n" + self.link("Comment", "command:comment") + " · " + self.link("Update issue", "command:issue-state")
-            if kind == "pull":
-                for suffix in ("files", "reviews"):
-                    content += "\n## " + suffix.title() + "\n" + block(redacted(self.client.pages(route + "/" + suffix)))
-                content += "\n" + self.link("Submit review", "command:review") + " · " + self.link("Merge pull request", "command:merge")
-        self.view(self.repository + " / " + kind + " #" + number, content)
-
-    def repository_view(self):
-        path = "/repos/" + "/".join(urllib.parse.quote(part, safe="") for part in self.repository.split("/"))
-        repo = self.client.request("GET", path)
-        actions = ["issues", "pulls", "actions", "projects", "releases", "wiki", "branches", "tags", "hooks", "collaborators", "variables", "secrets"]
-        content = " · ".join(self.link(action.title(), action) for action in actions)
-        content += "\n\n" + self.link("Create issue", "command:create-issue") + " · " + self.link("Create pull request", "command:create-pull")
-        content += "\n\n" + literal(repo.get("description") or "")
-        content += block({key: repo.get(key) for key in ("full_name", "default_branch", "private", "archived", "permissions", "ssh_url", "clone_url")})
-        content += f"\n[Open repository]({self.client.base}/{urllib.parse.quote(self.repository, safe='/')})"
-        self.view(self.repository, content)
-
-    def repository_list(self, action):
-        if not self.repository:
-            raise IntegrationError("Select a repository first.")
-        suffix = {"actions": "actions/runs", "wiki": "wiki/pages", "variables": "actions/variables", "secrets": "actions/secrets"}.get(action, action)
-        route = "/repos/" + "/".join(urllib.parse.quote(part, safe="") for part in self.repository.split("/")) + "/" + suffix
-        response = self.client.pages(route)
-        if isinstance(response, list) and action in {"issues", "pulls", "actions"}:
-            kind = {"issues": "issue", "pulls": "pull", "actions": "run"}[action]
-            content = "\n\n".join(self.link("#" + str(item.get("number", item.get("id", ""))) + " " + str(item.get("title", item.get("display_title", item.get("name", "Run")))) + " — " + str(item.get("state", item.get("status", ""))), kind + "/" + str(item.get("number") if kind != "run" else item.get("id"))) for item in response) or "No entries."
-        else:
-            content = block(redacted(response))
-        self.view(self.repository + " / " + action, self.link("Repository", "repository/" + urllib.parse.quote(self.repository, safe="")) + "\n\n" + content)
+            identifier = {"create-issue": "issueCreateIssue", "create-pull": "repoCreatePullRequest",
+                          "comment": "issueCreateComment", "issue-state": "issueEditIssue",
+                          "merge": "repoMergePullRequest", "review": "repoCreatePullReview"}[action]
+            return self.prepare(identifier, parameters, body)
+        raise IntegrationError("Unsupported Gitea action.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--service", action="store_true")
+    parser.add_argument("--run", action="store_true")
     parser.add_argument("--catalog", default=str(Path(__file__).with_name("api.json")))
     parser.add_argument("--check", action="store_true")
     arguments = parser.parse_args()
     if arguments.check:
-        print(json.dumps({"protocol": 1, "operations": len(Catalog(arguments.catalog).operations)}))
+        print(json.dumps({"winc": "upstream-v1", "operations": len(Catalog(arguments.catalog).operations)}))
         return 0
-    if not arguments.service:
-        parser.error("Use --service from the Winc integration host, or --check for diagnostics.")
-    service = Gitea(arguments.catalog)
-    for raw in iter(lambda: sys.stdin.buffer.readline(MAX_MESSAGE + 1), b""):
-        if len(raw) > MAX_MESSAGE or not raw.endswith(b"\n"):
-            return 2
-        try:
-            message = json.loads(raw)
-            if not isinstance(message, dict):
-                return 2
-            service.action(message)
-        except (ValueError, UnicodeError):
-            return 2
-    return 0
+    if not arguments.run:
+        parser.error("Use --run from Winc or --check for diagnostics.")
+    os.umask(0o077)
+    try:
+        print(Gitea(arguments.catalog).run(os.environ), end="\n")
+        return 0
+    except (IntegrationError, ValueError, OSError, KeyError, TypeError) as error:
+        message = str(error)
+        token = os.environ.get("GITEA_TOKEN", "")
+        if token:
+            message = message.replace(token, "[redacted]")
+        print("Gitea: " + message + "\nIf a write failed after submission, check its server outcome before preparing another request.", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

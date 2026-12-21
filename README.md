@@ -1,17 +1,16 @@
 # Winc Plugins — Reynold fork
 
-This fork includes two initial integration plugins, developed together with the native integration
-host in [reynold-lariza/Winc](https://github.com/reynold-lariza/Winc/tree/dev).
+This fork includes Gitea Workspace for stock Winc and the ChatGPT Coding Assistant for the [Reynold Winc fork](https://github.com/reynold-lariza/Winc/tree/dev).
 
 | Integration | Source | Authentication |
 | --- | --- | --- |
 | Gitea Workspace | [plugins/gitea](plugins/gitea/README.md) | Personal access token in Winc's credential store |
 | ChatGPT Coding Assistant | [plugins/chatgpt](plugins/chatgpt/README.md) | Official Codex browser or device-code sign-in |
 
-Both are version `0.1.0` previews and require the Reynold Winc build containing the integration host.
-Install this repository through **Settings → Plugins → Add Plugin**, then select Gitea Workspace
-and ChatGPT Coding Assistant from its plugin list. These fork plugins are not in the upstream
-official catalog. Python 3.10+ is required; ChatGPT also requires the official Codex CLI.
+Both plugins are version `0.2.0`. In **Settings → Plugins → Add Plugin**, add
+`https://github.com/reynold-lariza/winc-plugins.git` and select the plugins supported by your Winc build.
+Both require Python 3.10 or later. ChatGPT also requires the official Codex CLI. Run
+`python3 scripts/package_integrations.py` for installable ZIPs.
 
 See [implementation status and validation](docs/IMPLEMENTATION.md), the
 [integration protocol](docs/INTEGRATION-PROTOCOL.md), and the [remaining roadmap](docs/plans/README.md).

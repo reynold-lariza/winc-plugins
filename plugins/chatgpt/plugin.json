@@ -6,7 +6,7 @@
   "id": "reynold.chatgpt",
   "name": "%plugin.name%",
   "description": "%plugin.description%",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "winc": ">=0.3.978",
   "permissions": [
     {
@@ -70,7 +70,8 @@
         "env": {
           "PLUGIN_ACTION": "open",
           "CODEX_EXECUTABLE": "${setting:codex}",
-          "CODEX_MODEL": "${setting:model}"
+          "CODEX_MODEL": "${setting:model}",
+          "INTEGRATION_VIEW": "assistant"
         }
       },
       {
@@ -94,7 +95,8 @@
           "PLUGIN_ACTION": "ask",
           "CODEX_EXECUTABLE": "${setting:codex}",
           "CODEX_MODEL": "${setting:model}",
-          "PLUGIN_PROMPT": "${input:prompt}"
+          "PLUGIN_PROMPT": "${input:prompt}",
+          "INTEGRATION_VIEW": "assistant"
         }
       },
       {
@@ -117,7 +119,8 @@
         "env": {
           "PLUGIN_ACTION": "explain",
           "CODEX_EXECUTABLE": "${setting:codex}",
-          "CODEX_MODEL": "${setting:model}"
+          "CODEX_MODEL": "${setting:model}",
+          "INTEGRATION_VIEW": "assistant"
         },
         "stdin": "selection"
       },
@@ -142,7 +145,8 @@
           "PLUGIN_ACTION": "edit",
           "CODEX_EXECUTABLE": "${setting:codex}",
           "CODEX_MODEL": "${setting:model}",
-          "PLUGIN_PROMPT": "${input:prompt}"
+          "PLUGIN_PROMPT": "${input:prompt}",
+          "INTEGRATION_VIEW": "assistant"
         },
         "stdin": "document"
       },
@@ -166,7 +170,8 @@
         "env": {
           "PLUGIN_ACTION": "login",
           "CODEX_EXECUTABLE": "${setting:codex}",
-          "CODEX_MODEL": "${setting:model}"
+          "CODEX_MODEL": "${setting:model}",
+          "INTEGRATION_VIEW": "assistant"
         }
       },
       {
@@ -189,19 +194,52 @@
         "env": {
           "PLUGIN_ACTION": "device",
           "CODEX_EXECUTABLE": "${setting:codex}",
-          "CODEX_MODEL": "${setting:model}"
+          "CODEX_MODEL": "${setting:model}",
+          "INTEGRATION_VIEW": "assistant"
         }
+      },
+      {
+        "id": "attach",
+        "title": "Add selection to ChatGPT",
+        "command": {
+          "default": "python3",
+          "windows": "python"
+        },
+        "args": [
+          "${plugin:dir}/chatgpt.py",
+          "--service"
+        ],
+        "shell": false,
+        "in": "background",
+        "output": "integration",
+        "when": {
+          "remote": false
+        },
+        "env": {
+          "PLUGIN_ACTION": "attach",
+          "CODEX_EXECUTABLE": "${setting:codex}",
+          "CODEX_MODEL": "${setting:model}",
+          "INTEGRATION_VIEW": "assistant"
+        },
+        "stdin": "selection"
       }
     ],
     "buttons": [
       {
         "command": "open",
         "where": "toolbar",
-        "title": "%command.open%",
+        "title": "ChatGPT",
         "icon": "icons/chatgpt.svg"
       }
     ],
     "menus": [
+      {
+        "command": "attach",
+        "where": [
+          "selection"
+        ],
+        "title": "Add selection to ChatGPT"
+      },
       {
         "command": "explain",
         "where": [

@@ -1,74 +1,31 @@
 # Gitea Workspace
 
-`reynold.gitea` adds a persistent native Gitea tab to the Reynold Winc fork.
-Source: [reynold-lariza/winc-plugins](https://github.com/reynold-lariza/winc-plugins/tree/main/plugins/gitea).
-
-## Requirements
-
-- The Reynold Winc build with `output: integration` support. Upstream Winc v1 does not implement
-  that output target; a matching version number alone is not sufficient.
-- Python 3.10 or later: `python3` on macOS/Linux, `python` on Windows.
-- Network access to the configured HTTPS Gitea instance.
-
-The companion uses only the Python standard library. No dependencies are downloaded at startup.
+Open repository activity, issues, pull requests and workflow runs from Winc. Gitea Workspace 0.2.0 uses Winc's v1 plugin API and supports the stock Winc 0.3.978 and the Reynold fork.
 
 ## Setup
 
-1. Build/install [the Winc fork](https://github.com/reynold-lariza/Winc).
-2. Use Settings → Plugins → Add Plugin to select this repository, this folder, or its packaged ZIP.
-3. Enable Gitea Workspace and approve its Python script invocation.
-4. Set the instance URL, initially `https://git.lariza.org`.
-5. Create a personal access token in Gitea Settings → Applications and enter it in the plugin's
-   Access Token setting. Winc stores it in the system credential store.
-6. Run Open Gitea Workspace and then Test connection.
+1. In **Settings → Plugins → Add Plugin**, add `https://github.com/reynold-lariza/winc-plugins.git` and select **Gitea Workspace**. You can also install the plugin folder or ZIP.
+2. Enable the plugin and approve its Python script. It needs Python 3.10 or later on the editor's PATH.
+3. Set the HTTPS instance in the plugin settings. The default is `https://git.lariza.org`. Create a personal access token under **Settings → Applications** on your Gitea instance and paste it into **Personal access token** in Winc. Winc uses its credential store. Grant the scopes needed for the features you use.
+4. In a local Winc project, run **Gitea: Workspace** from the command palette and choose **Test connection**. Alternatively, run **Gitea: Test connection** from the command palette. The report shows the server version and, when authenticated, the account and available scope information.
 
-Use a personal account with only the scopes needed for the features you intend to use. Normal
-development does not require administrator access. The plugin never creates or obtains your token
-from another application. Git authentication remains managed by your ordinary Git credentials.
+## Daily use
 
-## Available workspace
+- Open **Gitea: Workspace** from the command palette or choose **Gitea** on the toolbar. Select **Overview** for recent pull requests, issues and Actions runs. Winc uses an explicit repository, the saved default, or the current Git origin if it matches the configured instance. Without a repository, Overview opens **My repositories**.
+- Choose **Issues**, **Pull requests** or **Workflow runs** for a focused list. Open a linked item in Gitea or use **Gitea: Open issue, pull request or run** from the command palette to read the details in Winc.
+- Use the project context menu or command palette to create an issue. Palette commands also provide forms for creating a pull request, commenting, updating an issue, reviewing a pull request and merging. Write forms require an explicit target repository and Winc confirmation. Merge requests include the observed head commit. A failed or ambiguous write is not automatically retried.
+- The toolbar also offers notifications, organizations, projects, releases, wiki pages, packages, branches, tags, labels, milestones, hooks, collaborators, variables and secret metadata. Availability depends on the instance, account and token.
+- **Gitea: List API operations** lists 537 operations from the bundled schema. **Gitea: Run API read** accepts an operation ID and JSON parameters for GET requests. Use the Gitea web UI or package tooling for uploads, downloads that are not JSON, and administration without a dedicated form.
 
-The native tab lists accessible repositories and notifications. Selecting a repository exposes
-issues, pull requests, Actions, projects, releases, wiki, branches, tags, hooks, collaborators,
-variables and secret metadata. API Operations lists all 537 operations from the pinned Lariza
-schema with inspectable parameter/body definitions. Run Gitea API operation accepts an exact
-operation ID and typed JSON parameters. The daily actions provide separate commands for creating
-issues/pull requests, commenting, updating issues, submitting reviews and merging pull requests.
-Their editable JSON templates expose the instance's fields. Merge previews pin the current head
-commit so a newly pushed commit cannot silently enter an already-reviewed merge request.
-
-Read operations run immediately. Mutating operations first display the method, exact instance,
-path, parameters and a redacted body. Confirming requires Winc's native confirmation dialog. A
-pending action expires after five minutes, is single-use, and is invalidated when the account or
-selected repository changes. Unknown
-write outcomes are not retried automatically.
-
-Example read:
-
-```text
-Operation: repoGet
-Parameters: {"owner":"your-owner","repo":"your-repository"}
-Body: leave empty
-```
-
-Request body input is masked and not remembered. Existing secret values cannot be read back from
-Gitea. Non-JSON operations, package-specific uploads and browser-only account controls currently
-require the appropriate browser or package tool. Schema coverage is not a claim of administrator
-authority or polished native forms for every endpoint; remaining milestones are recorded in
-`docs/plans/gitea-plugin.md`.
+Reports open as Markdown documents in the editor. Use Winc's Markdown preview for formatted lists and links. Git transport credentials are managed by Git. The plugin needs access to the configured Gitea instance and runs in local workspaces.
 
 ## Development
 
 ```sh
 python3 plugins/gitea/gitea.py --check
 winc plugin check plugins/gitea
-winc plugin pack plugins/gitea -o gitea.zip
 python3 -m unittest discover -s tests
+python3 scripts/package_integrations.py
 ```
 
-`api.json` contains public endpoint metadata and definitions, not private repository data. The
-manifest explicitly references both the helper and catalog so Winc's selective packer includes
-them. The transport is bounded JSONL on private inherited stdio; stderr is not a credential log.
-Sessions are scoped to the Winc window and workspace. SSH/WSL workspaces are not enabled yet.
-Changing integration settings or closing its tab stops the session. Live personal-token onboarding
-and write workflows still need acceptance testing with a disposable Gitea repository.
+`api.json` includes public endpoint metadata and definitions. It is included in the package with the Python standard-library helper.

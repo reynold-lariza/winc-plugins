@@ -312,10 +312,12 @@ class Assistant:
         self.last_render = 0.0
         self.binary = None
         self.model = ""
+        self.configured_model = ""
         self.context = {}
         self.thread_directory = None
         self.thread_mode = None
         self.history_records = None
+        self.show_account = False
 
     def emit(self, message):
         encoded = json.dumps(message, ensure_ascii=False)
@@ -339,14 +341,22 @@ class Assistant:
             self.messages = [(role, message[:MAX_TRANSCRIPT // 4]) for role, message in self.messages[-100:]]
             while len(self.messages) > 2 and sum(len(text) for _, text in self.messages) > MAX_TRANSCRIPT // 2:
                 self.messages.pop(0)
-            account = self.account or {}
-            badge = literal(account.get("email") or "Not signed in")
-            navigation = " · ".join(self.link(title, action) for title, action in [
-                ("Ask", "command:ask"), ("Edit file/project", "command:edit"), ("Stop", "stop"),
-                ("New chat", "new"), ("History", "history"), ("Models", "models"), ("Usage", "usage"),
-            ])
-            content = f"# ChatGPT Coding Assistant\n\n{navigation}\n\nAccount: {badge}\n\n{literal(self.status)}\n\n"
-            content += self.link("Sign in in browser", "login") + " · " + self.link("Sign in with device code", "device") + " · " + self.link("Sign out", "confirm:logout") + "\n\n"
+            content = ""
+            if not self.is_chatgpt():
+                content = "## Sign in to ChatGPT\n\nUse your ChatGPT account to start a coding session.\n\n"
+                content += self.link("Continue in browser", "login") + " · " + self.link("Use a device code", "device") + "\n\n"
+            elif self.show_account:
+                email = literal(self.account.get("email") or "ChatGPT")
+                model = literal(self.model or "Automatic")
+                content = f"## Account\n\n{email}\n\nModel: {model}\n\n"
+                content += " · ".join(self.link(label, action) for label, action in [
+                    ("Choose model", "models"), ("Usage", "usage"), ("Sign out", "confirm:logout"), ("Back to chat", "conversation")
+                ]) + "\n\n"
+                if self.models:
+                    content += "- " + "\n- ".join(self.link(
+                        model.get("displayName") or model["id"],
+                        "model:" + hashlib.sha256(model["id"].encode()).hexdigest()
+                    ) for model in self.models if model.get("id")) + "\n\n"
             if self.login:
                 url = self.login.get("authUrl") or self.login.get("verificationUrl")
                 if url and urllib_url_allowed(url):
@@ -354,21 +364,31 @@ class Assistant:
                 if self.login.get("userCode"):
                     content += "Device code: " + block(self.login["userCode"])
                 content += self.link("Cancel sign-in", "cancel-login") + "\n\n"
-            for nonce, pending in self.pending.items():
-                content += "## Waiting for your decision\n" + block(pending.get("preview", {}))
-                content += self.link("Approve once", "confirm:" + nonce) + " · " + self.link("Deny", "deny:" + nonce) + "\n\n"
-            if self.proposal:
-                content += "## Proposed editor changes\n\n" + self.link("Review and apply in Winc", "apply") + " · " + self.link("Discard proposal", "discard") + "\n\n"
-                content += block([{"path": change["path"], "action": "create" if change["base"] is None else "modify"} for change in self.proposal["files"]])
-            elif self.snapshot:
-                content += "\n" + self.link("Discard retained snapshot", "discard") + "\n\n"
             if self.history_records is not None:
-                content += "## Winc conversations in this project\n\n" + ("\n\n".join(
+                content += "## Conversations in this project\n\n" + ("\n\n".join(
                     self.link(record.get("title", "Conversation"), "resume:" + hashlib.sha256(record["id"].encode()).hexdigest())
                     for record in self.history_records) or "No saved conversations in this account and project.") + "\n\n"
-            for role, message in self.messages:
-                content += "## " + role + "\n\n" + public_markdown(message) + "\n\n"
-            self.emit({"type": "view", "markdown": content.encode()[:MAX_TRANSCRIPT].decode("utf-8", errors="ignore")})
+                content += self.link("Back to chat", "conversation") + "\n"
+            elif not self.show_account and self.is_chatgpt():
+                if not self.messages:
+                    content = "## What are you working on?\n\nAsk a question below, or select code and choose **Add selection to ChatGPT**.\n\nUse **Edit** to prepare changes for review.\n"
+                for role, message in self.messages:
+                    content += "**" + role + "**\n\n" + public_markdown(message or ("Working…" if self.busy else "")) + "\n\n"
+                for nonce, pending in self.pending.items():
+                    preview = pending.get("preview", {})
+                    detail = preview.get("command") or preview.get("reason") or "Codex requested approval to continue."
+                    content += "### Approval needed\n" + block(detail)
+                    content += self.link("Approve once", "confirm:" + nonce) + " · " + self.link("Deny", "deny:" + nonce) + "\n\n"
+                if self.proposal:
+                    content += "### Changes ready for review\n\n" + "\n".join(
+                        "- " + literal(change["path"]) for change in self.proposal["files"]
+                    ) + "\n\n"
+                    content += self.link("Discard changes", "discard") + "\n"
+                elif self.snapshot and not self.busy:
+                    content += "\n" + self.link("Discard snapshot", "discard") + "\n"
+            self.emit({"type": "view", "markdown": content.encode()[:MAX_TRANSCRIPT].decode("utf-8", errors="ignore"),
+                       "assistant": {"signedIn": self.is_chatgpt(), "busy": self.busy, "status": self.status,
+                                     "follow": self.is_chatgpt() and not self.show_account and self.history_records is None}})
 
     def ensure_runtime(self, fields):
         requested = fields.get("CODEX_EXECUTABLE", self.binary or "codex") or "codex"
@@ -383,7 +403,9 @@ class Assistant:
             self.binary = requested
             self.runtime = self.runtime_factory(requested, self.directory / "codex", self.notification, self.server_request)
             self.account = self.runtime.call("account/read", {"refreshToken": False}).get("account")
-        self.model = fields.get("CODEX_MODEL", self.model).strip()
+        configured_model = fields.get("CODEX_MODEL", self.configured_model).strip()
+        if configured_model != self.configured_model:
+            self.configured_model = self.model = configured_model
 
     def refresh_account(self):
         account = self.runtime.call("account/read", {"refreshToken": False}).get("account")
@@ -446,7 +468,16 @@ class Assistant:
     def dispatch(self, action, fields, attachment):
         if action == "open":
             self.refresh_account()
-            self.status = "Ready." if self.is_chatgpt() else "Sign in with ChatGPT. Existing API-key sessions are not used."
+            self.status = "Ready" if self.is_chatgpt() else "Signed out"
+            self.render()
+        elif action == "account":
+            self.refresh_account()
+            self.history_records = None
+            self.show_account = self.is_chatgpt()
+            self.render()
+        elif action == "conversation":
+            self.show_account = False
+            self.history_records = None
             self.render()
         elif action in {"login", "device"}:
             if self.busy:
@@ -469,10 +500,13 @@ class Assistant:
                 raise IntegrationError("Apply or discard the pending edit snapshot first.")
             self.thread_id = None
             self.messages = []
+            self.show_account = False
+            self.history_records = None
             self.status = "New conversation."
             self.render()
         elif action == "history":
             self.refresh_account()
+            self.show_account = False
             self.history_records = self.history()
             self.render()
         elif action.startswith("resume:"):
@@ -493,13 +527,25 @@ class Assistant:
             self.render()
         elif action == "models":
             response = self.runtime.call("model/list", {})
-            self.models = response.get("data", [])
-            self.messages.append(("Available models", block([{"id": model.get("id"), "name": model.get("displayName"), "default": model.get("isDefault")} for model in self.models])))
+            self.models = response.get("data", [])[:30]
+            self.show_account = True
+            self.render()
+        elif action.startswith("model:"):
+            key = action.partition(":")[2]
+            model = next((model["id"] for model in self.models if model.get("id")
+                          and hashlib.sha256(model["id"].encode()).hexdigest() == key), None)
+            if self.busy or not model:
+                raise IntegrationError("Choose an available model after the active turn finishes.")
+            self.model = model
+            self.thread_id = None
+            self.show_account = False
+            self.status = "Model selected: " + model
             self.render()
         elif action == "usage":
             if not self.is_chatgpt():
                 raise IntegrationError("Sign in with ChatGPT first.")
             self.messages.append(("Account usage", block(self.runtime.call("account/rateLimits/read", {}))))
+            self.show_account = False
             self.render()
         elif action in {"ask", "explain", "edit"}:
             self.starting = True
@@ -551,6 +597,7 @@ class Assistant:
             prompt = "Explain the selected code and identify relevant issues without changing files."
         if not prompt:
             raise IntegrationError("Enter a coding question or task.")
+        self.show_account = False
         self.history_records = None
         if len(prompt.encode()) + len(attachment.encode()) > MAX_MESSAGE // 2:
             raise IntegrationError("The prompt or attachment is too large.")
@@ -612,6 +659,8 @@ class Assistant:
                     self.thread_id = None
                     self.messages = []
                     self.status = "Sign-in completed. Open the assistant to refresh account state." if parameters.get("success") else "Sign-in did not complete. Try again."
+                    if parameters.get("success"):
+                        threading.Thread(target=self.refresh_after_login, daemon=True).start()
             elif method == "account/updated":
                 self.status = "Account state changed. The next request will refresh your identity."
             elif method == "turn/started":
@@ -646,6 +695,8 @@ class Assistant:
                             self.proposal = None
                             self.snapshot.close()
                             self.snapshot = None
+                        else:
+                            self.emit({"type": "proposal", **self.proposal})
                     except IntegrationError as error:
                         self.status = str(error)
             elif method == "error":
@@ -657,6 +708,15 @@ class Assistant:
             else:
                 return
             self.render()
+
+    def refresh_after_login(self):
+        try:
+            with self.action_lock:
+                self.refresh_account()
+                self.status = "Ready" if self.is_chatgpt() else "Signed out"
+        except (IntegrationError, OSError):
+            self.status = "Open Account to refresh sign-in."
+        self.render()
 
     def server_request(self, message):
         method = message.get("method", "")

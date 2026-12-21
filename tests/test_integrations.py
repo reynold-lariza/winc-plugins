@@ -36,36 +36,28 @@ class GiteaTests(unittest.TestCase):
             with self.assertRaises(gitea.IntegrationError):
                 catalog.prepare("repoGet", parameters, None)
 
-    def test_account_changes_invalidate_single_use_mutations(self):
-        events = []
-        writes = []
+    def test_advanced_operations_are_read_only(self):
+        calls = []
 
         class Client:
             def __init__(self, base, token):
                 self.base, self.token = base, token
 
             def request(self, method, route, **kwargs):
-                writes.append((method, route, kwargs))
-                return {"ok": True}
+                calls.append((method, route))
+                return {"name": "test", "token": "private"}
 
-        service = gitea.Gitea(ROOT / "plugins/gitea/api.json", events.append, Client)
-        request = {"method": "integration/action", "protocol": 1, "fields": {
-            "GITEA_INSTANCE": "https://git.example", "GITEA_TOKEN": "synthetic-token",
-            "PLUGIN_ACTION": "api", "PLUGIN_OPERATION": "createCurrentUserRepo",
-            "PLUGIN_PARAMETERS": "{}", "PLUGIN_BODY": '{"name":"example"}',
-        }}
-        service.action(request)
-        self.assertEqual(writes, [])
-        nonce = next(iter(service.pending))
-        service.action({"method": "integration/action", "protocol": 1, "action": "confirmed:" + nonce})
-        self.assertEqual(len(writes), 1)
-        service.action({"method": "integration/action", "protocol": 1, "action": "confirmed:" + nonce})
-        self.assertEqual(len(writes), 1)
-        service.action(request)
-        nonce = next(iter(service.pending))
-        service.configure({"GITEA_INSTANCE": "https://git.example", "GITEA_TOKEN": "different-synthetic-token"})
-        service.action({"method": "integration/action", "protocol": 1, "action": "confirmed:" + nonce})
-        self.assertEqual(len(writes), 1)
+        service = gitea.Gitea(ROOT / "plugins/gitea/api.json", Client)
+        fields = {"GITEA_INSTANCE": "https://git.example", "GITEA_TOKEN": "fixture",
+                  "PLUGIN_ACTION": "api", "PLUGIN_OPERATION": "createCurrentUserRepo"}
+        with self.assertRaises(gitea.IntegrationError):
+            service.run(fields)
+        self.assertEqual(calls, [])
+        result = service.run({**fields, "PLUGIN_OPERATION": "repoGet",
+                              "PLUGIN_PARAMETERS": '{"owner":"example","repo":"test"}'})
+        self.assertEqual(calls, [("GET", "/repos/example/test")])
+        self.assertNotIn('"private"', result)
+        self.assertIn("[redacted]", result)
 
     def test_pagination_and_origin_boundaries(self):
         client = gitea.Client("https://git.example", "synthetic-token")
@@ -87,8 +79,8 @@ class GiteaTests(unittest.TestCase):
         with self.assertRaises(gitea.IntegrationError):
             gitea.Client("http://git.example", "token")
 
-    def test_native_daily_actions_are_previewed_and_merge_pins_head(self):
-        calls, events = [], []
+    def test_native_forms_submit_fields_and_merge_pins_the_observed_head(self):
+        calls = []
 
         class Client:
             def __init__(self, base, token):
@@ -96,22 +88,46 @@ class GiteaTests(unittest.TestCase):
 
             def request(self, method, route, **parameters):
                 calls.append((method, route, parameters))
-                return {"head": {"sha": "fixture-head"}}
+                if method == "GET":
+                    return {"head": {"sha": "fixture-head"}}
+                return {"number": 3, "title": "Document the startup sequence", "state": "open"}
 
-        service = gitea.Gitea(ROOT / "plugins/gitea/api.json", events.append, Client)
-        service.configure({"GITEA_INSTANCE": "https://git.example", "GITEA_TOKEN": "fixture"})
-        service.repository = "owner/project"
-        service.dispatch("create-issue", {"PLUGIN_CONTENT": '{"title":"Fixture","body":"Text"}'})
-        self.assertFalse(calls)
-        self.assertIn("/repos/owner/project/issues", events[-1]["markdown"])
-        service.dispatch("merge", {"PLUGIN_NUMBER": "7", "PLUGIN_CONTENT": '{"do":"merge"}'})
-        self.assertEqual(calls[0][:2], ("GET", "/repos/owner/project/pulls/7"))
-        self.assertEqual(next(iter(service.pending.values()))[5]["head_commit_id"], "fixture-head")
-        nonce = next(iter(service.pending))
-        with patch.object(gitea.time, "monotonic", return_value=10**15):
-            with self.assertRaises(gitea.IntegrationError):
-                service.dispatch("confirmed:" + nonce, {})
-        self.assertFalse(any(method != "GET" for method, _, _ in calls))
+        service = gitea.Gitea(ROOT / "plugins/gitea/api.json", Client)
+        fields = {"GITEA_INSTANCE": "https://git.example", "GITEA_TOKEN": "fixture",
+                  "PLUGIN_REPOSITORY": "owner/project"}
+        report = service.run({**fields, "PLUGIN_ACTION": "create-issue", "PLUGIN_TITLE": "Document the startup sequence",
+                              "PLUGIN_DESCRIPTION": "Add the missing instructions."})
+        self.assertIn("https://git.example/owner/project/issues/3", report)
+        self.assertEqual(calls[0], ("POST", "/repos/owner/project/issues", {"query": {},
+            "body": {"title": "Document the startup sequence", "body": "Add the missing instructions."}}))
+        service.run({**fields, "PLUGIN_ACTION": "merge", "PLUGIN_NUMBER": "7", "PLUGIN_MERGE": "squash"})
+        self.assertEqual(calls[1][:2], ("GET", "/repos/owner/project/pulls/7"))
+        self.assertEqual(calls[2][2]["body"]["head_commit_id"], "fixture-head")
+        manifest = json.loads((ROOT / "plugins/gitea/plugin.json").read_text())
+        writes = {"create-issue", "create-pull", "comment", "issue-state", "review", "merge"}
+        commands = {command["id"]: command for command in manifest["contributes"]["commands"]}
+        self.assertTrue(all(commands[identifier].get("confirm") for identifier in writes))
+
+    def test_overview_links_project_items_and_keeps_partial_results(self):
+        class Client:
+            def __init__(self, base, token):
+                self.base, self.token = base, token
+
+            def request(self, method, route, **parameters):
+                if route.endswith("/actions/runs"):
+                    raise gitea.IntegrationError("Actions is disabled.")
+                if route.endswith("/pulls"):
+                    return [{"number": 4, "title": "Improve editor navigation", "state": "open"}]
+                if route.endswith("/issues"):
+                    return [{"number": 2, "title": "Explain setup", "state": "open"}]
+                return {"default_branch": "main", "description": "Editor workbench"}
+
+        report = gitea.Gitea(ROOT / "plugins/gitea/api.json", Client).run({
+            "GITEA_INSTANCE": "https://git.example", "PLUGIN_REPOSITORY": "demo/editor", "PLUGIN_ACTION": "browse"})
+        self.assertIn("https://git.example/demo/editor/pulls/4", report)
+        self.assertIn("Explain setup", report)
+        self.assertIn("Actions is disabled", report)
+        self.assertNotIn("winc-integration:", report)
 
     def test_api_schema_blocks_dot_segments_uploads_and_wrong_body_types(self):
         catalog = gitea.Catalog(ROOT / "plugins/gitea/api.json")
