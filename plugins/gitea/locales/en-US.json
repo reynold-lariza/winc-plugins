@@ -1,0 +1,5 @@
+{
+  "plugin.name": "Gitea Workspace",
+  "plugin.description": "Browse repositories, issues, pull requests, Actions, projects and the instance API.",
+  "command.open": "Open Gitea Workspace"
+}

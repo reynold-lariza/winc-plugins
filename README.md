@@ -1,4 +1,21 @@
-# Winc Official Plugins
+# Winc Plugins — Reynold fork
+
+This fork includes two initial integration plugins, developed together with the native integration
+host in [reynold-lariza/Winc](https://github.com/reynold-lariza/Winc/tree/dev).
+
+| Integration | Source | Authentication |
+| --- | --- | --- |
+| Gitea Workspace | [plugins/gitea](plugins/gitea/README.md) | Personal access token in Winc's credential store |
+| ChatGPT Coding Assistant | [plugins/chatgpt](plugins/chatgpt/README.md) | Official Codex browser or device-code sign-in |
+
+Both are version `0.1.0` previews and require the Reynold Winc build containing the integration host.
+Install this repository through **Settings → Plugins → Add Plugin**, then select Gitea Workspace
+and ChatGPT Coding Assistant from its plugin list. These fork plugins are not in the upstream
+official catalog. Python 3.10+ is required; ChatGPT also requires the official Codex CLI.
+
+See [implementation status and validation](docs/IMPLEMENTATION.md), the
+[integration protocol](docs/INTEGRATION-PROTOCOL.md), and the [remaining roadmap](docs/plans/README.md).
+The language and toolchain plugins below are retained from upstream.
 
 Declarative plugins for [Winc](https://github.com/DEEIX-AI/Winc) that add run buttons, build and
 test commands, problem matching and project tools for popular languages and toolchains.

@@ -1,0 +1,433 @@
+{
+  "$schema": "https://raw.githubusercontent.com/reynold-lariza/Winc/dev/crates/winc-config/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "declarative",
+  "license": "MIT",
+  "id": "reynold.gitea",
+  "name": "%plugin.name%",
+  "description": "%plugin.description%",
+  "version": "0.1.0",
+  "winc": ">=0.3.978",
+  "permissions": [
+    {
+      "kind": "process",
+      "command": "python3",
+      "args": [
+        "${plugin:dir}/gitea.py"
+      ]
+    },
+    {
+      "kind": "process",
+      "command": "python",
+      "args": [
+        "${plugin:dir}/gitea.py"
+      ]
+    }
+  ],
+  "contributes": {
+    "settings": [
+      {
+        "key": "instance",
+        "title": "Gitea instance",
+        "type": "string",
+        "default": "https://git.lariza.org"
+      },
+      {
+        "key": "token",
+        "title": "Personal access token",
+        "description": "Create a scoped token in Gitea Settings → Applications. Stored in the OS credential store.",
+        "type": "secret"
+      }
+    ],
+    "inputs": [
+      {
+        "key": "repository",
+        "title": "Owner/repository",
+        "type": "text",
+        "remember": false
+      },
+      {
+        "key": "operation",
+        "title": "Exact API operation ID",
+        "type": "text",
+        "remember": false
+      },
+      {
+        "key": "parameters",
+        "title": "Path and query parameters (JSON object)",
+        "type": "text",
+        "default": "{}",
+        "remember": false
+      },
+      {
+        "key": "body",
+        "title": "JSON body (optional; masked)",
+        "type": "secret",
+        "required": false,
+        "remember": false
+      },
+      {
+        "key": "number",
+        "title": "Issue or pull request number",
+        "type": "text",
+        "remember": false
+      },
+      {
+        "key": "create-issue-content",
+        "title": "Create Gitea issue (JSON)",
+        "description": "Review the fields before continuing; a separate preview and native confirmation follow.",
+        "type": "text",
+        "default": "{\"title\":\"\",\"body\":\"\"}",
+        "remember": false
+      },
+      {
+        "key": "create-pull-content",
+        "title": "Create Gitea pull request (JSON)",
+        "description": "Review the fields before continuing; a separate preview and native confirmation follow.",
+        "type": "text",
+        "default": "{\"title\":\"\",\"head\":\"feature-branch\",\"base\":\"main\",\"body\":\"\"}",
+        "remember": false
+      },
+      {
+        "key": "comment-content",
+        "title": "Comment on Gitea issue or pull request (JSON)",
+        "description": "Review the fields before continuing; a separate preview and native confirmation follow.",
+        "type": "text",
+        "default": "{\"body\":\"\"}",
+        "remember": false
+      },
+      {
+        "key": "issue-state-content",
+        "title": "Update Gitea issue (JSON)",
+        "description": "Review the fields before continuing; a separate preview and native confirmation follow.",
+        "type": "text",
+        "default": "{\"state\":\"closed\"}",
+        "remember": false
+      },
+      {
+        "key": "review-content",
+        "title": "Review Gitea pull request (JSON)",
+        "description": "Review the fields before continuing; a separate preview and native confirmation follow.",
+        "type": "text",
+        "default": "{\"event\":\"COMMENT\",\"body\":\"\"}",
+        "remember": false
+      },
+      {
+        "key": "merge-content",
+        "title": "Merge Gitea pull request (JSON)",
+        "description": "Review the fields before continuing; a separate preview and native confirmation follow.",
+        "type": "text",
+        "default": "{\"do\":\"merge\"}",
+        "remember": false
+      }
+    ],
+    "commands": [
+      {
+        "id": "open",
+        "title": "%command.open%",
+        "command": {
+          "default": "python3",
+          "windows": "python"
+        },
+        "args": [
+          "${plugin:dir}/gitea.py",
+          "--service",
+          "--catalog",
+          "${plugin:dir}/api.json"
+        ],
+        "shell": false,
+        "in": "background",
+        "output": "integration",
+        "when": {
+          "remote": false
+        },
+        "env": {
+          "PLUGIN_ACTION": "home",
+          "GITEA_INSTANCE": "${setting:instance}",
+          "GITEA_TOKEN": "${setting:token}"
+        }
+      },
+      {
+        "id": "connection",
+        "title": "Test Gitea connection",
+        "command": {
+          "default": "python3",
+          "windows": "python"
+        },
+        "args": [
+          "${plugin:dir}/gitea.py",
+          "--service",
+          "--catalog",
+          "${plugin:dir}/api.json"
+        ],
+        "shell": false,
+        "in": "background",
+        "output": "integration",
+        "when": {
+          "remote": false
+        },
+        "env": {
+          "PLUGIN_ACTION": "connection",
+          "GITEA_INSTANCE": "${setting:instance}",
+          "GITEA_TOKEN": "${setting:token}"
+        }
+      },
+      {
+        "id": "repositories",
+        "title": "Browse Gitea repositories",
+        "command": {
+          "default": "python3",
+          "windows": "python"
+        },
+        "args": [
+          "${plugin:dir}/gitea.py",
+          "--service",
+          "--catalog",
+          "${plugin:dir}/api.json"
+        ],
+        "shell": false,
+        "in": "background",
+        "output": "integration",
+        "when": {
+          "remote": false
+        },
+        "env": {
+          "PLUGIN_ACTION": "repositories",
+          "GITEA_INSTANCE": "${setting:instance}",
+          "GITEA_TOKEN": "${setting:token}"
+        }
+      },
+      {
+        "id": "repository",
+        "title": "Select Gitea repository",
+        "command": {
+          "default": "python3",
+          "windows": "python"
+        },
+        "args": [
+          "${plugin:dir}/gitea.py",
+          "--service",
+          "--catalog",
+          "${plugin:dir}/api.json"
+        ],
+        "shell": false,
+        "in": "background",
+        "output": "integration",
+        "when": {
+          "remote": false
+        },
+        "env": {
+          "PLUGIN_ACTION": "repository",
+          "GITEA_INSTANCE": "${setting:instance}",
+          "GITEA_TOKEN": "${setting:token}",
+          "PLUGIN_REPOSITORY": "${input:repository}"
+        }
+      },
+      {
+        "id": "api",
+        "title": "Run Gitea API operation",
+        "command": {
+          "default": "python3",
+          "windows": "python"
+        },
+        "args": [
+          "${plugin:dir}/gitea.py",
+          "--service",
+          "--catalog",
+          "${plugin:dir}/api.json"
+        ],
+        "shell": false,
+        "in": "background",
+        "output": "integration",
+        "when": {
+          "remote": false
+        },
+        "env": {
+          "PLUGIN_ACTION": "api",
+          "GITEA_INSTANCE": "${setting:instance}",
+          "GITEA_TOKEN": "${setting:token}",
+          "PLUGIN_OPERATION": "${input:operation}",
+          "PLUGIN_PARAMETERS": "${input:parameters}",
+          "PLUGIN_BODY": "${input:body}"
+        }
+      },
+      {
+        "id": "create-issue",
+        "title": "Create Gitea issue",
+        "command": {
+          "default": "python3",
+          "windows": "python"
+        },
+        "args": [
+          "${plugin:dir}/gitea.py",
+          "--service",
+          "--catalog",
+          "${plugin:dir}/api.json"
+        ],
+        "shell": false,
+        "in": "background",
+        "output": "integration",
+        "when": {
+          "remote": false
+        },
+        "env": {
+          "PLUGIN_ACTION": "create-issue",
+          "GITEA_INSTANCE": "${setting:instance}",
+          "GITEA_TOKEN": "${setting:token}",
+          "PLUGIN_CONTENT": "${input:create-issue-content}"
+        }
+      },
+      {
+        "id": "create-pull",
+        "title": "Create Gitea pull request",
+        "command": {
+          "default": "python3",
+          "windows": "python"
+        },
+        "args": [
+          "${plugin:dir}/gitea.py",
+          "--service",
+          "--catalog",
+          "${plugin:dir}/api.json"
+        ],
+        "shell": false,
+        "in": "background",
+        "output": "integration",
+        "when": {
+          "remote": false
+        },
+        "env": {
+          "PLUGIN_ACTION": "create-pull",
+          "GITEA_INSTANCE": "${setting:instance}",
+          "GITEA_TOKEN": "${setting:token}",
+          "PLUGIN_CONTENT": "${input:create-pull-content}"
+        }
+      },
+      {
+        "id": "comment",
+        "title": "Comment on Gitea issue or pull request",
+        "command": {
+          "default": "python3",
+          "windows": "python"
+        },
+        "args": [
+          "${plugin:dir}/gitea.py",
+          "--service",
+          "--catalog",
+          "${plugin:dir}/api.json"
+        ],
+        "shell": false,
+        "in": "background",
+        "output": "integration",
+        "when": {
+          "remote": false
+        },
+        "env": {
+          "PLUGIN_ACTION": "comment",
+          "GITEA_INSTANCE": "${setting:instance}",
+          "GITEA_TOKEN": "${setting:token}",
+          "PLUGIN_CONTENT": "${input:comment-content}",
+          "PLUGIN_NUMBER": "${input:number}"
+        }
+      },
+      {
+        "id": "issue-state",
+        "title": "Update Gitea issue",
+        "command": {
+          "default": "python3",
+          "windows": "python"
+        },
+        "args": [
+          "${plugin:dir}/gitea.py",
+          "--service",
+          "--catalog",
+          "${plugin:dir}/api.json"
+        ],
+        "shell": false,
+        "in": "background",
+        "output": "integration",
+        "when": {
+          "remote": false
+        },
+        "env": {
+          "PLUGIN_ACTION": "issue-state",
+          "GITEA_INSTANCE": "${setting:instance}",
+          "GITEA_TOKEN": "${setting:token}",
+          "PLUGIN_CONTENT": "${input:issue-state-content}",
+          "PLUGIN_NUMBER": "${input:number}"
+        }
+      },
+      {
+        "id": "review",
+        "title": "Review Gitea pull request",
+        "command": {
+          "default": "python3",
+          "windows": "python"
+        },
+        "args": [
+          "${plugin:dir}/gitea.py",
+          "--service",
+          "--catalog",
+          "${plugin:dir}/api.json"
+        ],
+        "shell": false,
+        "in": "background",
+        "output": "integration",
+        "when": {
+          "remote": false
+        },
+        "env": {
+          "PLUGIN_ACTION": "review",
+          "GITEA_INSTANCE": "${setting:instance}",
+          "GITEA_TOKEN": "${setting:token}",
+          "PLUGIN_CONTENT": "${input:review-content}",
+          "PLUGIN_NUMBER": "${input:number}"
+        }
+      },
+      {
+        "id": "merge",
+        "title": "Merge Gitea pull request",
+        "command": {
+          "default": "python3",
+          "windows": "python"
+        },
+        "args": [
+          "${plugin:dir}/gitea.py",
+          "--service",
+          "--catalog",
+          "${plugin:dir}/api.json"
+        ],
+        "shell": false,
+        "in": "background",
+        "output": "integration",
+        "when": {
+          "remote": false
+        },
+        "env": {
+          "PLUGIN_ACTION": "merge",
+          "GITEA_INSTANCE": "${setting:instance}",
+          "GITEA_TOKEN": "${setting:token}",
+          "PLUGIN_CONTENT": "${input:merge-content}",
+          "PLUGIN_NUMBER": "${input:number}"
+        }
+      }
+    ],
+    "buttons": [
+      {
+        "command": "open",
+        "where": "toolbar",
+        "title": "%command.open%",
+        "icon": "icons/gitea.svg"
+      }
+    ],
+    "menus": [
+      {
+        "command": "open",
+        "where": [
+          "project"
+        ],
+        "title": "%command.open%"
+      }
+    ]
+  }
+}

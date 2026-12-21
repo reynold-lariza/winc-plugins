@@ -1,0 +1,221 @@
+{
+  "$schema": "https://raw.githubusercontent.com/reynold-lariza/Winc/dev/crates/winc-config/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "declarative",
+  "license": "MIT",
+  "id": "reynold.chatgpt",
+  "name": "%plugin.name%",
+  "description": "%plugin.description%",
+  "version": "0.1.0",
+  "winc": ">=0.3.978",
+  "permissions": [
+    {
+      "kind": "process",
+      "command": "python3",
+      "args": [
+        "${plugin:dir}/chatgpt.py"
+      ]
+    },
+    {
+      "kind": "process",
+      "command": "python",
+      "args": [
+        "${plugin:dir}/chatgpt.py"
+      ]
+    }
+  ],
+  "contributes": {
+    "settings": [
+      {
+        "key": "codex",
+        "title": "Codex executable",
+        "description": "The official Codex CLI; use a full path if it is not on Winc's PATH.",
+        "type": "string",
+        "default": "codex"
+      },
+      {
+        "key": "model",
+        "title": "Model ID (optional)",
+        "description": "Leave empty for the runtime default. Use Models in the assistant to see account choices.",
+        "type": "string",
+        "default": ""
+      }
+    ],
+    "inputs": [
+      {
+        "key": "prompt",
+        "title": "Question or coding task",
+        "type": "text",
+        "remember": false
+      }
+    ],
+    "commands": [
+      {
+        "id": "open",
+        "title": "%command.open%",
+        "command": {
+          "default": "python3",
+          "windows": "python"
+        },
+        "args": [
+          "${plugin:dir}/chatgpt.py",
+          "--service"
+        ],
+        "shell": false,
+        "in": "background",
+        "output": "integration",
+        "when": {
+          "remote": false
+        },
+        "env": {
+          "PLUGIN_ACTION": "open",
+          "CODEX_EXECUTABLE": "${setting:codex}",
+          "CODEX_MODEL": "${setting:model}"
+        }
+      },
+      {
+        "id": "ask",
+        "title": "Ask ChatGPT",
+        "command": {
+          "default": "python3",
+          "windows": "python"
+        },
+        "args": [
+          "${plugin:dir}/chatgpt.py",
+          "--service"
+        ],
+        "shell": false,
+        "in": "background",
+        "output": "integration",
+        "when": {
+          "remote": false
+        },
+        "env": {
+          "PLUGIN_ACTION": "ask",
+          "CODEX_EXECUTABLE": "${setting:codex}",
+          "CODEX_MODEL": "${setting:model}",
+          "PLUGIN_PROMPT": "${input:prompt}"
+        }
+      },
+      {
+        "id": "explain",
+        "title": "Explain selected code with ChatGPT",
+        "command": {
+          "default": "python3",
+          "windows": "python"
+        },
+        "args": [
+          "${plugin:dir}/chatgpt.py",
+          "--service"
+        ],
+        "shell": false,
+        "in": "background",
+        "output": "integration",
+        "when": {
+          "remote": false
+        },
+        "env": {
+          "PLUGIN_ACTION": "explain",
+          "CODEX_EXECUTABLE": "${setting:codex}",
+          "CODEX_MODEL": "${setting:model}"
+        },
+        "stdin": "selection"
+      },
+      {
+        "id": "edit",
+        "title": "Propose isolated code edits",
+        "command": {
+          "default": "python3",
+          "windows": "python"
+        },
+        "args": [
+          "${plugin:dir}/chatgpt.py",
+          "--service"
+        ],
+        "shell": false,
+        "in": "background",
+        "output": "integration",
+        "when": {
+          "remote": false
+        },
+        "env": {
+          "PLUGIN_ACTION": "edit",
+          "CODEX_EXECUTABLE": "${setting:codex}",
+          "CODEX_MODEL": "${setting:model}",
+          "PLUGIN_PROMPT": "${input:prompt}"
+        },
+        "stdin": "document"
+      },
+      {
+        "id": "login",
+        "title": "Sign in to ChatGPT in browser",
+        "command": {
+          "default": "python3",
+          "windows": "python"
+        },
+        "args": [
+          "${plugin:dir}/chatgpt.py",
+          "--service"
+        ],
+        "shell": false,
+        "in": "background",
+        "output": "integration",
+        "when": {
+          "remote": false
+        },
+        "env": {
+          "PLUGIN_ACTION": "login",
+          "CODEX_EXECUTABLE": "${setting:codex}",
+          "CODEX_MODEL": "${setting:model}"
+        }
+      },
+      {
+        "id": "device",
+        "title": "Sign in to ChatGPT with device code",
+        "command": {
+          "default": "python3",
+          "windows": "python"
+        },
+        "args": [
+          "${plugin:dir}/chatgpt.py",
+          "--service"
+        ],
+        "shell": false,
+        "in": "background",
+        "output": "integration",
+        "when": {
+          "remote": false
+        },
+        "env": {
+          "PLUGIN_ACTION": "device",
+          "CODEX_EXECUTABLE": "${setting:codex}",
+          "CODEX_MODEL": "${setting:model}"
+        }
+      }
+    ],
+    "buttons": [
+      {
+        "command": "open",
+        "where": "toolbar",
+        "title": "%command.open%",
+        "icon": "icons/chatgpt.svg"
+      }
+    ],
+    "menus": [
+      {
+        "command": "explain",
+        "where": [
+          "editor"
+        ],
+        "title": "Explain selected code with ChatGPT"
+      },
+      {
+        "command": "open",
+        "where": [
+          "project"
+        ],
+        "title": "%command.open%"
+      }
+    ]
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "plugin.name": "Gitea 工作区",
+  "plugin.description": "浏览仓库、议题、拉取请求、Actions、项目与实例 API。",
+  "command.open": "打开 Gitea 工作区"
+}

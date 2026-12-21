@@ -1,0 +1,5 @@
+{
+  "plugin.name": "ChatGPT Coding Assistant",
+  "plugin.description": "Sign in with ChatGPT, ask about code, and review isolated edit proposals.",
+  "command.open": "Open ChatGPT Coding Assistant"
+}

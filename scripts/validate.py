@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 EXPECTED_SCHEMA = "https://winc.si/schema/plugin.schema.json"
+FORK_SCHEMA = "https://raw.githubusercontent.com/reynold-lariza/Winc/dev/crates/winc-config/plugin.schema.json"
 WINC_VAR_RE = re.compile(
     r"\$\{(?:file|folder|workspace|input|setting|selection|cursor|env|line|word)(?::[^}]+)?\}"
 )
@@ -73,9 +74,9 @@ def main() -> int:
             errors.append(f"[{name}] plugin.json must be an object")
             continue
 
-        if manifest.get("$schema") != EXPECTED_SCHEMA:
+        if manifest.get("$schema") not in {EXPECTED_SCHEMA, FORK_SCHEMA}:
             errors.append(
-                f"[{name}] $schema must be '{EXPECTED_SCHEMA}' (got {manifest.get('$schema')!r})"
+                f"[{name}] $schema must be an approved Winc schema (got {manifest.get('$schema')!r})"
             )
 
         if manifest.get("manifestVersion") != 1 or type(manifest.get("manifestVersion")) is not int:

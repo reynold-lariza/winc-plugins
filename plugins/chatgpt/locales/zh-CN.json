@@ -1,0 +1,5 @@
+{
+  "plugin.name": "ChatGPT 编程助手",
+  "plugin.description": "使用 ChatGPT 登录，询问代码并审阅隔离的编辑建议。",
+  "command.open": "打开 ChatGPT 编程助手"
+}
