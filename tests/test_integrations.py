@@ -251,6 +251,20 @@ class ChatGPTTests(unittest.TestCase):
         self.service.action(self.message("discard"))
         self.assertTrue(any(event["type"] == "clear-proposal" for event in self.events))
 
+    def test_stop_during_thread_start_prevents_model_execution(self):
+        original = self.service.runtime.call
+
+        def call(method, parameters=None, **options):
+            if method == "thread/start":
+                self.service.action({"method": "integration/action", "protocol": 1, "action": "stop"})
+            return original(method, parameters, **options)
+
+        with patch.object(self.service.runtime, "call", side_effect=call):
+            self.service.action(self.message("ask", PLUGIN_PROMPT="A task cancelled while starting"))
+        self.assertFalse(self.service.busy)
+        self.assertFalse(any(method == "turn/start" for method, _ in self.service.runtime.calls))
+        self.assertIn("Cancelled before model execution", self.service.status)
+
     @unittest.skipIf(os.name == "nt", "Executable Python fixture uses a Unix shebang")
     def test_real_rpc_transport_uses_private_profile_and_removes_unrelated_secrets(self):
         binary = Path(self.temporary.name) / "fixture-codex"

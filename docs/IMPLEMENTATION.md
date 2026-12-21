@@ -70,7 +70,7 @@ local HTTP fixture and real stdio fixture. A dedicated signed-out profile succes
 the installed official `codex-cli 0.179.0` and answered `account/read`. No model was invoked.
 
 The final full project gate passed 1,183 tests with 18 existing ignored tests. The plugin suite
-passed 20 tests and the repository validator accepted all 43 plugins. Both native packs and the
+passed 21 tests and the repository validator accepted all 43 plugins. Both native packs and the
 deterministic CI ZIPs passed Winc's actual manifest checker after extraction. The Gitea helper also
 read the live public HTTPS `/version` endpoint successfully without a token (`28.5.0`).
 
