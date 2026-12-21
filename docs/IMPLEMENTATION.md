@@ -5,7 +5,7 @@ The plugins share Python packaging and Winc manifest conventions. They use diffe
 | Plugin | Host | Interaction | Transport |
 | --- | --- | --- | --- |
 | [Gitea Workspace](../plugins/gitea/README.md) | Stock Winc 0.3.978 or the Reynold fork | Toolbar dialog, repository activity reports, typed issue and pull request forms | One-shot Python processes and Gitea HTTPS REST |
-| [ChatGPT Coding Assistant](../plugins/chatgpt/README.md) | [Reynold Winc fork](https://github.com/reynold-lariza/Winc/tree/dev) with the assistant pane | Side-by-side conversation, fixed composer, selection context, streamed output and an editor diff review | Persistent private JSONL to a Python companion and the official Codex app-server |
+| [ChatGPT Coding Assistant](../plugins/chatgpt/README.md) | [Reynold Winc fork](https://github.com/reynold-lariza/Winc/tree/dev) with the assistant pane | Independent right dock, fixed composer, model and reasoning options, slash commands, streamed output and editor diff review | Persistent private JSONL to a Python companion and the official Codex app-server |
 
 ## Gitea
 

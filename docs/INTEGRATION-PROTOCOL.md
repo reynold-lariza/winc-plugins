@@ -10,11 +10,11 @@ program starts once per plugin/window/workspace. Later commands send their resol
 fields and explicit stdin text to the same service. Close the tab, disable/remove the plugin,
 change its settings or change workspace to invalidate that session. No remote services are enabled.
 
-For the native coding pane, set the command environment field `INTEGRATION_VIEW` to
+For the native coding dock, set the command environment field `INTEGRATION_VIEW` to
 `assistant`. Use `PLUGIN_ACTION: attach` with `stdin: selection` to stage selected text in
 the composer. Winc sends it only when the user submits the draft. The native composer sends
 `ask` or `edit` with `PLUGIN_PROMPT`, source context and explicit text. Native header controls
-send `new`, `history`, `account` and `stop` actions.
+send `new`, `history`, `account` and `stop` actions. The composer sends `slash` with the command in `PLUGIN_PROMPT`. Some dock controls are handled directly by Winc.
 
 Each stdin/stdout line is one UTF-8 JSON object, at most 4 MiB including its newline. Logs and
 non-JSON data must never go to stdout. The host suppresses companion stderr. Input and output
@@ -62,7 +62,7 @@ constructing internal control links. The host masks configured secrets before di
 
 Assistant views can include `"assistant": {"signedIn":true,"busy":false,"status":"Ready","follow":true}`.
 These fields drive composer and stop availability, the status label and whether Winc follows the
-transcript as it grows. Native review controls use the same validated proposal flow as Markdown
+transcript as it grows. Optional `model` and `effort` labels are shown in the dock footer. The `commands` list accepts command objects with `name` and `description` for the local slash menu. Native review controls use the same validated proposal flow as Markdown
 control links.
 
 Control links use `winc-integration:<plugin-id>/<action>` and are accepted only from that plugin's

@@ -184,6 +184,16 @@ class FakeCodex:
         self.calls.append((method, parameters or {}))
         if method == "account/read":
             return {"account": self.account}
+        if method == "model/list":
+            return {"data": [
+                {"id": "catalog-default", "model": "runtime-default", "displayName": "Default fixture",
+                 "isDefault": True, "defaultReasoningEffort": "medium",
+                 "supportedReasoningEfforts": [{"reasoningEffort": "medium", "description": "Normal reasoning"}]},
+                {"id": "catalog-advanced", "model": "runtime-advanced", "displayName": "Advanced fixture",
+                 "defaultReasoningEffort": "high",
+                 "supportedReasoningEfforts": [{"reasoningEffort": "high", "description": "Deeper reasoning"}],
+                 "serviceTiers": [{"id": "priority", "name": "Fast"}]},
+            ]}
         if method == "thread/start":
             return {"thread": {"id": "fixture-thread"}}
         if method == "thread/resume":
@@ -211,6 +221,42 @@ class ChatGPTTests(unittest.TestCase):
 
     def message(self, action, **fields):
         return {"method": "integration/action", "protocol": 1, "fields": {"PLUGIN_ACTION": action, **fields}}
+
+    def slash(self, prompt):
+        self.service.action(self.message("slash", PLUGIN_PROMPT=prompt))
+
+    def test_slash_options_use_the_runtime_catalog_and_override_the_next_turn(self):
+        self.slash("/model catalog-advanced")
+        self.assertIn("Advanced fixture", self.events[-1]["markdown"])
+        self.slash("/reasoning ultra")
+        self.assertIn("not available", self.service.status)
+        self.slash("/reasoning high")
+        self.slash("/fast on")
+        self.slash("/summary concise")
+        self.slash("/permissions never")
+        self.slash("/plan Add a small calculation")
+        call = next(parameters for method, parameters in self.service.runtime.calls if method == "thread/start")
+        self.assertEqual((call["model"], call["sandbox"]), ("runtime-advanced", "read-only"))
+        turn = next(parameters for method, parameters in self.service.runtime.calls if method == "turn/start")
+        self.assertEqual((turn["model"], turn["effort"], turn["serviceTier"], turn["summary"], turn["approvalPolicy"]),
+                         ("runtime-advanced", "high", "priority", "concise", "never"))
+        self.assertIn("Return a practical implementation plan", turn["input"][0]["text"])
+
+    def test_status_and_unknown_slash_commands_are_local(self):
+        self.slash("/status")
+        self.assertIn("Session status", self.events[-1]["markdown"])
+        self.service.action(self.message("ask", PLUGIN_PROMPT="/unrecognized"))
+        self.assertIn("Unknown or incomplete command", self.events[-1]["assistant"]["status"])
+        self.assertFalse(any(method == "turn/start" for method, _ in self.service.runtime.calls))
+
+    def test_rename_and_compact_use_native_thread_methods(self):
+        self.service.action(self.message("ask", PLUGIN_PROMPT="Explain this fixture"))
+        self.service.notification({"method": "turn/completed", "params": {"turn": {"status": "completed"}}})
+        self.slash("/rename Fixture conversation")
+        self.assertIn(("thread/name/set", {"threadId": "fixture-thread", "name": "Fixture conversation"}), self.service.runtime.calls)
+        self.slash("/compact")
+        self.assertIn(("thread/compact/start", {"threadId": "fixture-thread"}), self.service.runtime.calls)
+        self.assertTrue(self.service.busy)
 
     def test_managed_login_variants_and_no_api_key_fallback(self):
         self.service.action(self.message("login"))

@@ -105,7 +105,7 @@ class Codex:
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.reader.start()
         try:
-            self.call("initialize", {"clientInfo": {"name": "winc_chatgpt", "title": "Winc ChatGPT", "version": "0.1.0"}}, timeout=25)
+            self.call("initialize", {"clientInfo": {"name": "winc_chatgpt", "title": "Winc ChatGPT", "version": "0.3.0"}}, timeout=25)
             self.send({"method": "initialized", "params": {}})
         except Exception:
             self.close()
@@ -284,6 +284,31 @@ class Snapshot:
         shutil.rmtree(self.directory, ignore_errors=True)
 
 
+SLASH_COMMANDS = (
+    ("help", "Show the supported commands"),
+    ("model", "Choose an available model"),
+    ("reasoning", "Set the model’s reasoning effort"),
+    ("fast", "Toggle Fast when the model offers it"),
+    ("tier", "Choose an available service tier"),
+    ("summary", "Set reasoning summary detail"),
+    ("permissions", "Choose whether to ask for approvals"),
+    ("config", "Open session options"),
+    ("status", "Show model, reasoning, workspace and tokens"),
+    ("usage", "View ChatGPT usage limits"),
+    ("new", "Start a new conversation"),
+    ("resume", "Browse conversations for this project"),
+    ("rename", "Name the current conversation"),
+    ("compact", "Compact the current thread"),
+    ("plan", "Plan a task in read-only mode"),
+    ("review", "Run Codex review on local Git changes"),
+    ("stop", "Interrupt the current turn"),
+    ("account", "View account and sign-in controls"),
+)
+
+SUMMARY_OPTIONS = {"auto": "Automatic", "concise": "Concise", "detailed": "Detailed", "none": "Off"}
+APPROVAL_OPTIONS = {"on-request": "Ask on request", "never": "Deny escalation requests"}
+
+
 class Assistant:
     plugin = "reynold.chatgpt"
 
@@ -313,6 +338,15 @@ class Assistant:
         self.binary = None
         self.model = ""
         self.configured_model = ""
+        self.effort = ""
+        self.tier = ""
+        self.summary = "auto"
+        self.approvals = "on-request"
+        self.options_panel = None
+        self.token_usage = {}
+        self.thread_title = ""
+        self.effective = {}
+        self.configured_options = {}
         self.context = {}
         self.thread_directory = None
         self.thread_mode = None
@@ -345,18 +379,14 @@ class Assistant:
             if not self.is_chatgpt():
                 content = "## Sign in to ChatGPT\n\nUse your ChatGPT account to start a coding session.\n\n"
                 content += self.link("Continue in browser", "login") + " · " + self.link("Use a device code", "device") + "\n\n"
+            elif self.options_panel:
+                content = self.render_options()
             elif self.show_account:
                 email = literal(self.account.get("email") or "ChatGPT")
-                model = literal(self.model or "Automatic")
-                content = f"## Account\n\n{email}\n\nModel: {model}\n\n"
+                content = f"## Account\n\n{email}\n\n"
                 content += " · ".join(self.link(label, action) for label, action in [
-                    ("Choose model", "models"), ("Usage", "usage"), ("Sign out", "confirm:logout"), ("Back to chat", "conversation")
+                    ("Session options", "options"), ("Usage", "usage"), ("Sign out", "confirm:logout"), ("Back to chat", "conversation")
                 ]) + "\n\n"
-                if self.models:
-                    content += "- " + "\n- ".join(self.link(
-                        model.get("displayName") or model["id"],
-                        "model:" + hashlib.sha256(model["id"].encode()).hexdigest()
-                    ) for model in self.models if model.get("id")) + "\n\n"
             if self.login:
                 url = self.login.get("authUrl") or self.login.get("verificationUrl")
                 if url and urllib_url_allowed(url):
@@ -369,7 +399,7 @@ class Assistant:
                     self.link(record.get("title", "Conversation"), "resume:" + hashlib.sha256(record["id"].encode()).hexdigest())
                     for record in self.history_records) or "No saved conversations in this account and project.") + "\n\n"
                 content += self.link("Back to chat", "conversation") + "\n"
-            elif not self.show_account and self.is_chatgpt():
+            elif not self.show_account and not self.options_panel and self.is_chatgpt():
                 if not self.messages:
                     content = "## What are you working on?\n\nAsk a question below, or select code and choose **Add selection to ChatGPT**.\n\nUse **Edit** to prepare changes for review.\n"
                 for role, message in self.messages:
@@ -386,9 +416,136 @@ class Assistant:
                     content += self.link("Discard changes", "discard") + "\n"
                 elif self.snapshot and not self.busy:
                     content += "\n" + self.link("Discard snapshot", "discard") + "\n"
+            model = self.current_model()
             self.emit({"type": "view", "markdown": content.encode()[:MAX_TRANSCRIPT].decode("utf-8", errors="ignore"),
                        "assistant": {"signedIn": self.is_chatgpt(), "busy": self.busy, "status": self.status,
-                                     "follow": self.is_chatgpt() and not self.show_account and self.history_records is None}})
+                                     "model": (model or {}).get("displayName") or self.model or self.effective.get("model") or "Model: Auto",
+                                     "effort": (self.effort or (model or {}).get("defaultReasoningEffort")
+                                                or self.effective.get("reasoningEffort") or "Reasoning").capitalize(),
+                                     "commands": [{"name": name, "description": description} for name, description in SLASH_COMMANDS],
+                                     "follow": self.is_chatgpt() and not self.show_account and not self.options_panel
+                                               and self.history_records is None}})
+
+    def load_models(self):
+        models = []
+        cursor = None
+        for _ in range(8):
+            params = {"limit": 50, "includeHidden": False}
+            if cursor:
+                params["cursor"] = cursor
+            data = self.runtime.call("model/list", params)
+            models.extend(model for model in data.get("data", []) if model.get("id") and not model.get("hidden"))
+            cursor = data.get("nextCursor")
+            if not cursor:
+                break
+        self.models = models
+
+    def current_model(self):
+        if self.model:
+            return next((item for item in self.models if self.model in (item.get("model"), item["id"])), None)
+        return (next((item for item in self.models if item.get("isDefault")), None)
+                or next((item for item in self.models if self.effective.get("model") == item.get("model")), None))
+
+    def effort_choices(self):
+        model = self.current_model() or {}
+        return {option["reasoningEffort"]: option.get("description", "") for option in model.get("supportedReasoningEfforts", [])
+                if option.get("reasoningEffort")}
+
+    def tier_choices(self):
+        model = self.current_model() or {}
+        return {tier["id"]: tier.get("name", tier["id"]) for tier in model.get("serviceTiers", []) if tier.get("id")}
+
+    def render_options(self):
+        panel = self.options_panel
+        model = self.current_model() or {}
+        if panel == "options":
+            content = "## Session options\n\n"
+            for label, choice, action in [
+                ("Model", model.get("displayName") or self.model or "Automatic", "models"),
+                ("Reasoning effort", self.effort or model.get("defaultReasoningEffort") or "Model default", "efforts"),
+                ("Service tier", self.tier or "Model default", "tiers"),
+                ("Reasoning summary", SUMMARY_OPTIONS[self.summary], "summaries"),
+                ("Approvals", APPROVAL_OPTIONS[self.approvals], "approvals"),
+            ]:
+                content += f"- **{label}** · {self.link(choice, action)}\n"
+            content += "\nAsk and Plan use read-only access. Edit uses an isolated snapshot.\n"
+        elif panel == "models":
+            rows = [self.link("Automatic", "select-model:auto")]
+            for entry in self.models:
+                label = entry.get("displayName") or entry["id"]
+                selected = " · selected" if entry is self.current_model() else ""
+                description = literal(entry.get("description") or "")
+                rows.append(self.link(label, "select-model:" + hashlib.sha256(entry["id"].encode()).hexdigest())
+                            + selected + (f" — {description}" if description else ""))
+            content = "## Model\n\n" + "\n".join("- " + row for row in rows) + "\n"
+        elif panel in {"efforts", "tiers", "summaries", "approvals"}:
+            choices, current, title = {
+                "efforts": ({"auto": "", **self.effort_choices()}, self.effort or "auto", "Reasoning effort"),
+                "tiers": ({"auto": "Model default", **self.tier_choices()}, self.tier or "auto", "Service tier"),
+                "summaries": (SUMMARY_OPTIONS, self.summary, "Reasoning summary"),
+                "approvals": (APPROVAL_OPTIONS, self.approvals, "Approvals"),
+            }[panel]
+            rows = []
+            for key, label in choices.items():
+                text = (key.capitalize() if panel == "efforts" and key != "auto" else label or "Model default")
+                description = " — " + literal(label) if panel == "efforts" and label else ""
+                rows.append("- " + self.link(text, panel + ":" + key) + (" · selected" if key == current else "") + description)
+            content = f"## {title}\n\n" + "\n".join(rows) + "\n"
+        elif panel == "status":
+            value = self.token_usage.get("last", {})
+            tokens = value.get("inputTokens")
+            window = self.token_usage.get("modelContextWindow")
+            context = f"{tokens:,} input tokens" if isinstance(tokens, int) else "No usage reported yet"
+            if isinstance(window, int):
+                context += f" of {window:,} context"
+            content = ("## Session status\n\n"
+                       + f"- Model · {literal(model.get('displayName') or self.model or self.effective.get('model') or 'Automatic')}\n"
+                       + f"- Reasoning · {literal(self.effort or model.get('defaultReasoningEffort') or 'Model default')}\n"
+                       + f"- Service tier · {literal(self.tier or 'Model default')}\n"
+                       + f"- Approvals · {APPROVAL_OPTIONS[self.approvals]}\n"
+                       + f"- Mode · {literal(self.thread_mode or 'ask')}\n"
+                       + f"- Context · {context}\n"
+                       + f"- Project · {literal(self.context.get('root') or 'No project')}\n")
+        elif panel == "usage":
+            content = "## ChatGPT usage\n\n" + self.usage_report
+        else:
+            content = "## Slash commands\n\n" + "\n".join(
+                f"- `/{name}` · {description}" for name, description in SLASH_COMMANDS
+            ) + "\n- `/diff` · Review proposed edits\n- `/close` · Hide the assistant dock\n"
+        return content + "\n" + self.link("Back to chat", "conversation") + "\n"
+
+    def show_options(self, panel):
+        self.show_account = False
+        self.history_records = None
+        self.options_panel = panel
+        self.render()
+
+    def configure(self, panel, argument):
+        if self.busy:
+            raise IntegrationError("Finish the active turn before changing session options.")
+        if panel == "models":
+            selected = None if argument == "auto" else next(
+                (entry for entry in self.models if argument in (entry["id"], entry.get("model"),
+                 hashlib.sha256(entry["id"].encode()).hexdigest())), None)
+            if argument != "auto" and selected is None:
+                raise IntegrationError("That model is unavailable. Use /model to see the current choices.")
+            self.model = (selected.get("model") or selected["id"]) if selected else ""
+            if self.effort not in self.effort_choices():
+                self.effort = ""
+            if self.tier not in self.tier_choices():
+                self.tier = ""
+        else:
+            field, values = {
+                "efforts": ("effort", {"auto": "", **self.effort_choices()}),
+                "tiers": ("tier", {"auto": "", **self.tier_choices()}),
+                "summaries": ("summary", SUMMARY_OPTIONS),
+                "approvals": ("approvals", APPROVAL_OPTIONS),
+            }[panel]
+            if argument not in values:
+                raise IntegrationError("That value is not available for this session. Open the picker to see your choices.")
+            setattr(self, field, "" if argument == "auto" and field in {"effort", "tier"} else argument)
+        self.status = "Session options updated."
+        self.show_options("options" if panel in {"summaries", "approvals"} else panel)
 
     def ensure_runtime(self, fields):
         requested = fields.get("CODEX_EXECUTABLE", self.binary or "codex") or "codex"
@@ -406,6 +563,16 @@ class Assistant:
         configured_model = fields.get("CODEX_MODEL", self.configured_model).strip()
         if configured_model != self.configured_model:
             self.configured_model = self.model = configured_model
+        for key, field, allowed, fallback in [
+            ("CODEX_EFFORT", "effort", None, ""),
+            ("CODEX_TIER", "tier", None, ""),
+            ("CODEX_SUMMARY", "summary", SUMMARY_OPTIONS, "auto"),
+            ("CODEX_APPROVALS", "approvals", APPROVAL_OPTIONS, "on-request"),
+        ]:
+            if key in fields and fields[key] != self.configured_options.get(key):
+                value = fields[key].strip()
+                self.configured_options[key] = fields[key]
+                setattr(self, field, value if allowed is None or value in allowed else fallback)
 
     def refresh_account(self):
         account = self.runtime.call("account/read", {"refreshToken": False}).get("account")
@@ -414,6 +581,11 @@ class Assistant:
             self.messages = []
             self.pending.clear()
             self.history_records = None
+            self.options_panel = None
+            self.model = self.configured_model
+            self.models = []
+            self.effective = {}
+            self.token_usage = {}
         self.account = account
 
     def history_path(self):
@@ -437,7 +609,7 @@ class Assistant:
             return
         records = [record for record in self.history() if record.get("id") != self.thread_id]
         record = {"id": self.thread_id, "mode": self.thread_mode, "cwd": self.thread_directory,
-                  "title": next((text for role, text in self.messages if role == "You"), "Conversation")[:100],
+                  "title": self.thread_title or next((text for role, text in self.messages if role == "You"), "Conversation")[:100],
                   "messages": self.messages[-20:]}
         records.insert(0, record)
         while records and len(json.dumps(records).encode()) > 3 * MAX_TRANSCRIPT:
@@ -460,22 +632,33 @@ class Assistant:
                 self.ensure_runtime(fields)
                 self.context = message.get("context", {})
                 self.dispatch(action, fields, message.get("text", ""))
-        except (IntegrationError, ValueError, OSError) as error:
+        except (IntegrationError, ValueError, OSError, subprocess.SubprocessError) as error:
             with self.lock:
                 self.status = str(error)[:1000]
             self.render()
 
     def dispatch(self, action, fields, attachment):
         if action == "open":
+            self.options_panel = None
+            self.history_records = None
+            self.show_account = False
             self.refresh_account()
-            self.status = "Ready" if self.is_chatgpt() else "Signed out"
+            if self.is_chatgpt() and not self.models:
+                try:
+                    self.load_models()
+                except IntegrationError:
+                    pass
+            if not self.busy:
+                self.status = "Ready" if self.is_chatgpt() else "Signed out"
             self.render()
         elif action == "account":
             self.refresh_account()
+            self.options_panel = None
             self.history_records = None
             self.show_account = self.is_chatgpt()
             self.render()
         elif action == "conversation":
+            self.options_panel = None
             self.show_account = False
             self.history_records = None
             self.render()
@@ -499,13 +682,17 @@ class Assistant:
             if self.snapshot:
                 raise IntegrationError("Apply or discard the pending edit snapshot first.")
             self.thread_id = None
+            self.thread_title = ""
+            self.token_usage = {}
             self.messages = []
             self.show_account = False
+            self.options_panel = None
             self.history_records = None
             self.status = "New conversation."
             self.render()
         elif action == "history":
             self.refresh_account()
+            self.options_panel = None
             self.show_account = False
             self.history_records = self.history()
             self.render()
@@ -517,37 +704,43 @@ class Assistant:
             record = next((record for record in self.history() if hashlib.sha256(record["id"].encode()).hexdigest() == key), None)
             if not record:
                 raise IntegrationError("This conversation is not in the current account and project.")
-            parameters = {"threadId": record["id"], "cwd": record["cwd"], "sandbox": "read-only", "approvalPolicy": "on-request", "approvalsReviewer": "user"}
+            parameters = {"threadId": record["id"], "cwd": record["cwd"], "sandbox": "read-only", "approvalPolicy": self.approvals, "approvalsReviewer": "user"}
             result = self.runtime.call("thread/resume", parameters)
+            self.remember_thread_options(result)
+            self.thread_title = record.get("title", "")
+            self.token_usage = {}
             self.thread_id = result["thread"]["id"]
             self.thread_mode, self.thread_directory = record["mode"], record["cwd"]
             self.messages = [(role, text) for role, text in record["messages"]]
             self.history_records = None
             self.status = "Conversation resumed."
             self.render()
-        elif action == "models":
-            response = self.runtime.call("model/list", {})
-            self.models = response.get("data", [])[:30]
-            self.show_account = True
-            self.render()
-        elif action.startswith("model:"):
-            key = action.partition(":")[2]
-            model = next((model["id"] for model in self.models if model.get("id")
-                          and hashlib.sha256(model["id"].encode()).hexdigest() == key), None)
-            if self.busy or not model:
-                raise IntegrationError("Choose an available model after the active turn finishes.")
-            self.model = model
-            self.thread_id = None
-            self.show_account = False
-            self.status = "Model selected: " + model
-            self.render()
+        elif action in {"models", "efforts", "tiers", "summaries", "approvals", "options", "status", "help"}:
+            if action in {"models", "efforts", "tiers"} and not self.models:
+                self.load_models()
+            self.show_options(action)
+        elif action.startswith("select-model:"):
+            self.configure("models", action.partition(":")[2])
+        elif action.partition(":")[0] in {"efforts", "tiers", "summaries", "approvals"}:
+            panel, _, value = action.partition(":")
+            self.configure(panel, value)
         elif action == "usage":
             if not self.is_chatgpt():
                 raise IntegrationError("Sign in with ChatGPT first.")
-            self.messages.append(("Account usage", block(self.runtime.call("account/rateLimits/read", {}))))
-            self.show_account = False
-            self.render()
-        elif action in {"ask", "explain", "edit"}:
+            response = self.runtime.call("account/rateLimits/read", {})
+            limits = response.get("rateLimits") or {}
+            rows = []
+            for key, label in (("primary", "Primary limit"), ("secondary", "Secondary limit")):
+                window = limits.get(key) or {}
+                if isinstance(window.get("usedPercent"), (int, float)):
+                    minutes = window.get("windowDurationMins")
+                    span = f" over {minutes:,} minutes" if isinstance(minutes, int) else ""
+                    rows.append(f"- {label}{span} · {window['usedPercent']:g}% used")
+            self.usage_report = ("\n".join(rows) or "The runtime did not report usage windows.") + "\n"
+            self.show_options("usage")
+        elif action == "slash" or (action in {"ask", "edit"} and fields.get("PLUGIN_PROMPT", "").lstrip().startswith("/")):
+            self.slash(fields.get("PLUGIN_PROMPT", "").lstrip(), attachment)
+        elif action in {"ask", "explain", "edit", "plan"}:
             self.starting = True
             self.stop_requested = False
             try:
@@ -581,6 +774,128 @@ class Assistant:
         else:
             raise IntegrationError("Unsupported action.")
 
+    def slash(self, prompt, attachment):
+        command, _, argument = prompt.strip().partition(" ")
+        action = command.removeprefix("/").lower()
+        argument = argument.strip()
+        panels = {"model": "models", "reasoning": "efforts", "tier": "tiers",
+                  "summary": "summaries", "permissions": "approvals"}
+        direct = {"help": "help", "config": "options", "status": "status", "usage": "usage",
+                  "new": "new", "clear": "new", "resume": "history", "history": "history", "account": "account"}
+        if action in direct and not argument:
+            self.dispatch(direct[action], {}, "")
+        elif action in panels:
+            panel = panels[action]
+            if argument:
+                if panel in {"models", "efforts", "tiers"} and not self.models:
+                    self.load_models()
+                self.configure(panel, argument)
+            else:
+                self.dispatch(panel, {}, "")
+        elif action == "fast" and argument in {"", "on", "off"}:
+            if not self.models:
+                self.load_models()
+            fast = next((key for key in self.tier_choices() if key in {"fast", "priority"}), None)
+            if not fast:
+                raise IntegrationError("The selected model does not advertise a Fast service tier.")
+            want_fast = argument == "on" or (not argument and self.tier != fast)
+            self.configure("tiers", fast if want_fast else "auto")
+        elif action == "stop" and not argument:
+            self.interrupt()
+        elif action == "plan":
+            if not argument:
+                raise IntegrationError("Type /plan followed by the task you want to plan.")
+            self.dispatch("plan", {"PLUGIN_PROMPT": argument}, attachment)
+        elif action == "review" and not argument:
+            self.start_review()
+        elif action in {"compact", "rename"}:
+            if self.busy or self.snapshot or not self.thread_id:
+                raise IntegrationError("Open an idle conversation before using this command.")
+            if action == "rename" and argument:
+                self.thread_title = argument[:100]
+                self.runtime.call("thread/name/set", {"threadId": self.thread_id, "name": self.thread_title})
+                self.save_history()
+                self.status = "Conversation renamed."
+            elif action == "compact" and not argument:
+                self.start_background_turn("thread/compact/start", {"threadId": self.thread_id}, "Compacting conversation…")
+                return
+            else:
+                raise IntegrationError("Use /rename followed by a title, or /compact without arguments.")
+            self.render()
+        else:
+            raise IntegrationError(f"Unknown or incomplete command {command}. Type /help for available commands.")
+
+    def remember_thread_options(self, result):
+        self.effective = {key: result[key] for key in ("model", "reasoningEffort", "serviceTier") if result.get(key)}
+
+    def coding_options(self):
+        model = self.current_model() or {}
+        effort = self.effort or model.get("defaultReasoningEffort", "")
+        tier = self.tier or model.get("defaultServiceTier")
+        result = {"approvalPolicy": self.approvals, "summary": self.summary}
+        if tier:
+            result["serviceTier"] = tier
+        else:
+            result["serviceTierForTurn"] = "default"
+        selected = model.get("model") or self.model
+        if selected:
+            result["model"] = selected
+        if effort:
+            result["effort"] = effort
+        return result
+
+    def thread_config(self, mode, directory):
+        options = self.coding_options()
+        parameters = {"cwd": str(directory), "sandbox": "workspace-write" if mode == "edit" else "read-only",
+                      "approvalPolicy": self.approvals, "approvalsReviewer": "user",
+                      "config": {"model_reasoning_summary": self.summary}}
+        if "serviceTier" in options:
+            parameters["serviceTier"] = options["serviceTier"]
+        if "model" in options:
+            parameters["model"] = options["model"]
+        if "effort" in options:
+            parameters["config"]["model_reasoning_effort"] = options["effort"]
+        return parameters
+
+    def start_background_turn(self, method, params, status):
+        self.status = status
+        self.stop_requested = False
+        self.busy = True
+        self.options_panel = None
+        self.show_account = False
+        self.history_records = None
+        self.render()
+        try:
+            result = self.runtime.call(method, params)
+            if self.busy:
+                self.turn_id = result.get("turn", {}).get("id", self.turn_id)
+        except Exception:
+            self.busy = False
+            raise
+
+    def start_review(self):
+        self.refresh_account()
+        root = self.context.get("root")
+        if not self.is_chatgpt() or not root or self.busy or self.snapshot:
+            raise IntegrationError("Open a local Git project and finish the active task before running a review.")
+        directory = Path(root).resolve()
+        git = subprocess.run(["git", "-C", str(directory), "rev-parse", "--is-inside-work-tree"],
+                             capture_output=True, text=True, timeout=10)
+        if git.returncode or git.stdout.strip() != "true":
+            raise IntegrationError("Open a local Git worktree to review its changes.")
+        previous = self.thread_id
+        result = self.runtime.call("thread/start", self.thread_config("ask", directory))
+        self.thread_id = result["thread"]["id"]
+        self.thread_mode, self.thread_directory = "ask", str(directory)
+        self.remember_thread_options(result)
+        if previous != self.thread_id:
+            self.messages = []
+            self.thread_title = ""
+            self.token_usage = {}
+        self.messages.extend([("You", "/review"), ("Assistant", "")])
+        self.start_background_turn("review/start", {"threadId": self.thread_id,
+                                   "target": {"type": "uncommittedChanges"}}, "Reviewing local changes…")
+
     def is_chatgpt(self):
         return isinstance(self.account, dict) and self.account.get("type") == "chatgpt"
 
@@ -598,6 +913,7 @@ class Assistant:
         if not prompt:
             raise IntegrationError("Enter a coding question or task.")
         self.show_account = False
+        self.options_panel = None
         self.history_records = None
         if len(prompt.encode()) + len(attachment.encode()) > MAX_MESSAGE // 2:
             raise IntegrationError("The prompt or attachment is too large.")
@@ -612,15 +928,22 @@ class Assistant:
             self.status = f"Editing an isolated snapshot; {len(self.snapshot.skipped)} excluded files. Original files remain unchanged."
         else:
             self.status = "Working in read-only mode."
-        parameters = {"cwd": str(directory), "sandbox": "workspace-write" if mode == "edit" else "read-only", "approvalPolicy": "on-request", "approvalsReviewer": "user"}
-        if self.thread_directory != str(directory) or self.thread_mode != mode:
+        thread_mode = "ask" if mode == "plan" else mode
+        if self.thread_directory != str(directory) or self.thread_mode != thread_mode:
             self.thread_id = None
-        if self.model:
-            parameters["model"] = self.model
-        if not self.thread_id:
-            self.thread_id = self.runtime.call("thread/start", parameters)["thread"]["id"]
-            self.thread_directory = str(directory)
-            self.thread_mode = mode
+            self.token_usage = {}
+        try:
+            if not self.thread_id:
+                result = self.runtime.call("thread/start", self.thread_config(thread_mode, directory))
+                self.thread_id = result["thread"]["id"]
+                self.remember_thread_options(result)
+                self.thread_directory = str(directory)
+                self.thread_mode = thread_mode
+        except Exception:
+            if self.snapshot:
+                self.snapshot.close()
+                self.snapshot = None
+            raise
         if self.stop_requested:
             if self.snapshot:
                 self.snapshot.close()
@@ -633,6 +956,8 @@ class Assistant:
             instruction += "You are in an isolated snapshot. Modify text files here; do not delete files or create symlinks. Explain changes and tests. "
         else:
             instruction += "This is a read-only question. Return explanations and suggestions; do not change files. "
+        if mode == "plan":
+            instruction += "Return a practical implementation plan and any unresolved decisions. Do not implement the plan. "
         content = instruction + "\n\nUser request:\n" + prompt
         if attachment and mode != "edit":
             content += "\n\nExplicitly attached editor text:\n" + block(attachment)
@@ -641,10 +966,16 @@ class Assistant:
         self.busy = True
         self.render()
         try:
-            result = self.runtime.call("turn/start", {"threadId": self.thread_id, "cwd": str(directory), "input": [{"type": "text", "text": content}]})
-            self.turn_id = result.get("turn", {}).get("id", self.turn_id)
+            result = self.runtime.call("turn/start", {"threadId": self.thread_id, "cwd": str(directory),
+                                                      "input": [{"type": "text", "text": content}], **self.coding_options()})
+            if self.busy:
+                self.turn_id = result.get("turn", {}).get("id", self.turn_id)
         except Exception:
             self.busy = False
+            if self.snapshot:
+                self.snapshot.close()
+                self.snapshot = None
+                self.thread_id = None
             raise
 
     def notification(self, message):
@@ -667,6 +998,9 @@ class Assistant:
                 self.turn_id = parameters.get("turn", {}).get("id")
                 if self.stop_requested:
                     threading.Thread(target=self.interrupt, daemon=True).start()
+            elif method == "thread/tokenUsage/updated":
+                self.token_usage = parameters.get("tokenUsage", {})
+                return
             elif method == "item/agentMessage/delta":
                 if self.messages and self.messages[-1][0] == "Assistant":
                     role, content = self.messages[-1]
@@ -676,7 +1010,9 @@ class Assistant:
                 return
             elif method == "item/completed":
                 item = parameters.get("item", {})
-                if item.get("type") == "agentMessage" and self.messages and self.messages[-1][0] == "Assistant":
+                if item.get("type") == "exitedReviewMode" and self.messages and self.messages[-1][0] == "Assistant":
+                    self.messages[-1] = ("Assistant", item.get("review", "Review completed."))
+                elif item.get("type") == "agentMessage" and self.messages and self.messages[-1][0] == "Assistant":
                     self.messages[-1] = ("Assistant", item.get("text", self.messages[-1][1])[:MAX_TRANSCRIPT // 2])
             elif method == "turn/completed":
                 self.busy = False
@@ -725,7 +1061,7 @@ class Assistant:
             return
         nonce = hashlib.sha256((str(message["id"]) + str(time.monotonic_ns())).encode()).hexdigest()[:32]
         with self.lock:
-            if len(self.pending) >= 16 or not self.busy:
+            if len(self.pending) >= 16 or not self.busy or self.approvals == "never":
                 self.runtime.reply(message["id"], {"decision": "decline"})
                 return
             self.pending[nonce] = {"id": message["id"], "preview": message.get("params", {})}

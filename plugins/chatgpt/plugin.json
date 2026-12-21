@@ -6,7 +6,7 @@
   "id": "reynold.chatgpt",
   "name": "%plugin.name%",
   "description": "%plugin.description%",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "winc": ">=0.3.978",
   "permissions": [
     {
@@ -36,9 +36,55 @@
       {
         "key": "model",
         "title": "Model ID (optional)",
-        "description": "Leave empty for the runtime default. Use Models in the assistant to see account choices.",
+        "description": "Leave empty to use the catalog default. Available models are shown in the assistant.",
         "type": "string",
         "default": ""
+      },
+      {
+        "key": "effort",
+        "title": "Default reasoning effort",
+        "type": "string",
+        "default": "",
+        "description": "Leave empty for the model default. Use the assistant to see account and model options."
+      },
+      {
+        "key": "tier",
+        "title": "Default service tier",
+        "type": "string",
+        "default": "",
+        "description": "Leave empty for the model default. Use the assistant to see account and model options."
+      },
+      {
+        "key": "summary",
+        "title": "Default reasoning summary",
+        "type": "choice",
+        "default": "auto",
+        "options": [
+          "auto",
+          "concise",
+          "detailed",
+          "none"
+        ],
+        "optionLabels": [
+          "Automatic",
+          "Concise",
+          "Detailed",
+          "Off"
+        ]
+      },
+      {
+        "key": "approvals",
+        "title": "Default approval policy",
+        "type": "choice",
+        "default": "on-request",
+        "options": [
+          "on-request",
+          "never"
+        ],
+        "optionLabels": [
+          "Ask on request",
+          "Deny escalation requests"
+        ]
       }
     ],
     "inputs": [
@@ -71,7 +117,11 @@
           "PLUGIN_ACTION": "open",
           "CODEX_EXECUTABLE": "${setting:codex}",
           "CODEX_MODEL": "${setting:model}",
-          "INTEGRATION_VIEW": "assistant"
+          "INTEGRATION_VIEW": "assistant",
+          "CODEX_EFFORT": "${setting:effort}",
+          "CODEX_TIER": "${setting:tier}",
+          "CODEX_SUMMARY": "${setting:summary}",
+          "CODEX_APPROVALS": "${setting:approvals}"
         }
       },
       {
@@ -96,7 +146,11 @@
           "CODEX_EXECUTABLE": "${setting:codex}",
           "CODEX_MODEL": "${setting:model}",
           "PLUGIN_PROMPT": "${input:prompt}",
-          "INTEGRATION_VIEW": "assistant"
+          "INTEGRATION_VIEW": "assistant",
+          "CODEX_EFFORT": "${setting:effort}",
+          "CODEX_TIER": "${setting:tier}",
+          "CODEX_SUMMARY": "${setting:summary}",
+          "CODEX_APPROVALS": "${setting:approvals}"
         }
       },
       {
@@ -120,7 +174,11 @@
           "PLUGIN_ACTION": "explain",
           "CODEX_EXECUTABLE": "${setting:codex}",
           "CODEX_MODEL": "${setting:model}",
-          "INTEGRATION_VIEW": "assistant"
+          "INTEGRATION_VIEW": "assistant",
+          "CODEX_EFFORT": "${setting:effort}",
+          "CODEX_TIER": "${setting:tier}",
+          "CODEX_SUMMARY": "${setting:summary}",
+          "CODEX_APPROVALS": "${setting:approvals}"
         },
         "stdin": "selection"
       },
@@ -146,7 +204,11 @@
           "CODEX_EXECUTABLE": "${setting:codex}",
           "CODEX_MODEL": "${setting:model}",
           "PLUGIN_PROMPT": "${input:prompt}",
-          "INTEGRATION_VIEW": "assistant"
+          "INTEGRATION_VIEW": "assistant",
+          "CODEX_EFFORT": "${setting:effort}",
+          "CODEX_TIER": "${setting:tier}",
+          "CODEX_SUMMARY": "${setting:summary}",
+          "CODEX_APPROVALS": "${setting:approvals}"
         },
         "stdin": "document"
       },
@@ -171,7 +233,11 @@
           "PLUGIN_ACTION": "login",
           "CODEX_EXECUTABLE": "${setting:codex}",
           "CODEX_MODEL": "${setting:model}",
-          "INTEGRATION_VIEW": "assistant"
+          "INTEGRATION_VIEW": "assistant",
+          "CODEX_EFFORT": "${setting:effort}",
+          "CODEX_TIER": "${setting:tier}",
+          "CODEX_SUMMARY": "${setting:summary}",
+          "CODEX_APPROVALS": "${setting:approvals}"
         }
       },
       {
@@ -195,7 +261,11 @@
           "PLUGIN_ACTION": "device",
           "CODEX_EXECUTABLE": "${setting:codex}",
           "CODEX_MODEL": "${setting:model}",
-          "INTEGRATION_VIEW": "assistant"
+          "INTEGRATION_VIEW": "assistant",
+          "CODEX_EFFORT": "${setting:effort}",
+          "CODEX_TIER": "${setting:tier}",
+          "CODEX_SUMMARY": "${setting:summary}",
+          "CODEX_APPROVALS": "${setting:approvals}"
         }
       },
       {
@@ -219,7 +289,11 @@
           "PLUGIN_ACTION": "attach",
           "CODEX_EXECUTABLE": "${setting:codex}",
           "CODEX_MODEL": "${setting:model}",
-          "INTEGRATION_VIEW": "assistant"
+          "INTEGRATION_VIEW": "assistant",
+          "CODEX_EFFORT": "${setting:effort}",
+          "CODEX_TIER": "${setting:tier}",
+          "CODEX_SUMMARY": "${setting:summary}",
+          "CODEX_APPROVALS": "${setting:approvals}"
         },
         "stdin": "selection"
       }
@@ -227,9 +301,8 @@
     "buttons": [
       {
         "command": "open",
-        "where": "toolbar",
-        "title": "ChatGPT",
-        "icon": "icons/chatgpt.svg"
+        "where": "tabBar",
+        "title": "ChatGPT"
       }
     ],
     "menus": [

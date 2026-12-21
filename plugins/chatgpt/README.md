@@ -1,13 +1,13 @@
 # ChatGPT Coding Assistant
 
-`reynold.chatgpt` provides a native coding-assistant pane beside your source code in the Reynold Winc fork.
+`reynold.chatgpt` provides a native right-hand dock beside your source code in the Reynold Winc fork.
 It uses the official Codex app-server with ChatGPT browser or device-code sign-in. No API key is
 required or used as a fallback.
 Source: [reynold-lariza/winc-plugins](https://github.com/reynold-lariza/winc-plugins/tree/main/plugins/chatgpt).
 
 ## Requirements
 
-- The Reynold Winc fork with the ChatGPT assistant pane. Build the current `dev` branch with `cargo xtask app` on macOS.
+- The Reynold Winc fork with the ChatGPT dock. Build the current `dev` branch with `cargo xtask app` on macOS.
 - Python 3.10 or later: `python3` on macOS/Linux, `python` on Windows.
 - The official Codex CLI with app-server support. Protocol development targets `0.179.0`.
 - An eligible ChatGPT account/workspace and available Codex usage allowance.
@@ -34,6 +34,22 @@ This is ChatGPT-authenticated Codex coding access, not access to all ChatGPT web
 personal memory, every web feature, or unlimited API usage. Models and allowance depend on the
 signed-in account. Open **Account** to inspect models, usage and sign-in status.
 
+## Configure a session
+
+**Model** and **Reasoning** below the composer open the catalog-derived choices for the signed-in account and its selected model. **Options** also provides service tier, reasoning summaries and approval policy. Session selections apply to subsequent work. Set defaults in the plugin's Winc settings to use them in new sessions. Ask and Plan run read-only. Edit works on an isolated snapshot.
+
+Type `/` for the command menu. Start typing to filter, use the arrow keys to highlight a command, and press **Tab** to complete its name. Press **Enter** to run an exact command. Arguments such as `/reasoning high` may be entered directly.
+
+| Commands | Purpose |
+| --- | --- |
+| `/model`, `/reasoning`, `/tier`, `/fast` | Use model, effort and speed choices advertised by the runtime |
+| `/config`, `/summary`, `/permissions` | Set session controls |
+| `/status`, `/usage`, `/account` | Inspect runtime, usage and sign-in status |
+| `/new`, `/resume`, `/rename`, `/compact` | Manage this project's conversation |
+| `/plan <task>`, `/review`, `/diff`, `/stop`, `/close`, `/help` | Plan, review Git changes, inspect proposed edits, interrupt, close the dock or list commands |
+
+When edits are pending, **Enter** in an empty composer or `/diff` opens review. In review, **Enter** opens the Apply confirmation and **Escape** returns to chat. Close the dock with **×**. Reopen it with **Open ChatGPT Coding Assistant** from Winc's command palette.
+
 ## Coding and edit review
 
 - **Ask** uses read-only coding execution and streams the answer into the conversation. **Stop** requests interruption.
@@ -52,7 +68,7 @@ signed-in account. Open **Account** to inspect models, usage and sign-in status.
 
 The local history index stores up to 30 conversations and about 3 MiB per account/project scope,
 with private file permissions. It may contain code and prompts. Codex maintains its own runtime
-session files in the dedicated profile. Closing the integration discards transient edit snapshots;
+session files in the dedicated profile. Ending the Winc integration session discards transient edit snapshots;
 apply or inspect a proposal before closing the tab. Changing integration settings stops that session.
 
 Snapshots exclude typical credential files, ignored files, binaries, symlinks, dependency/build
@@ -71,5 +87,5 @@ python3 -m unittest discover -s tests
 ```
 
 Tests cover a fake runtime, real private stdio transport and a signed-out official runtime handshake.
-Real sign-in and model calls still require user interaction and have not been validated in this release.
+Live verification exercised the official model catalog, reasoning selection and a model request in a disposable project with an existing ChatGPT sign-in.
 No real OAuth cache, device code or personal token belongs in fixtures, logs, Git or CI secrets.

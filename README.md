@@ -7,7 +7,7 @@ This fork includes Gitea Workspace for stock Winc and the ChatGPT Coding Assista
 | Gitea Workspace | [plugins/gitea](plugins/gitea/README.md) | Personal access token in Winc's credential store |
 | ChatGPT Coding Assistant | [plugins/chatgpt](plugins/chatgpt/README.md) | Official Codex browser or device-code sign-in |
 
-Both plugins are version `0.2.0`. In **Settings → Plugins → Add Plugin**, add
+Gitea Workspace is version `0.2.0` and ChatGPT Coding Assistant is version `0.3.0`. In **Settings → Plugins → Add Plugin**, add
 `https://github.com/reynold-lariza/winc-plugins.git` and select the plugins supported by your Winc build.
 Both require Python 3.10 or later. ChatGPT also requires the official Codex CLI. Run
 `python3 scripts/package_integrations.py` for installable ZIPs.
